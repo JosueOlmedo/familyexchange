@@ -1,124 +1,220 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>🎄 Intercambio Familiar Navideño</title>
-  <link rel="stylesheet" href="css/styles.css">
-  <link href="https://fonts.googleapis.com/css2?family=Mountains+of+Christmas:wght@400;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1411">
+  <meta name="description" content="Panel Organizador — Configura familias, listas de deseos y sorteo del intercambio familiar.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Intercambio">
+  <title>Organizador · Intercambio Familiar</title>
+
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="assets/icons/favicon.svg">
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <link rel="stylesheet" href="css/styles.css">
+
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js" async></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" async></script>
 </head>
 <body>
   <div class="snowflakes" aria-hidden="true" id="snowflakes"></div>
+  <div id="offlineBanner" class="offline-banner hidden" role="status"></div>
 
-  <!-- ==================== PIN OVERLAY ==================== -->
-  <div class="register-overlay hidden" id="pinOverlay">
-    <div class="register-box">
-      <h1 id="pinTitle">🔒</h1>
-      <p class="subtitle" id="pinSubtitle"></p>
-      <div class="form-group">
-        <input type="password" id="pinInput" maxlength="10" inputmode="numeric" style="text-align:center;font-size:1.5rem;letter-spacing:0.5rem;">
+  <!-- ==================== ADMIN PIN OVERLAY ==================== -->
+  <div class="auth-overlay hidden" id="pinOverlay">
+    <div class="auth-card">
+      <div class="brand-emblem">
+        <img src="assets/icons/favicon.svg" alt="Intercambio Familiar">
       </div>
-      <button class="btn btn-christmas" id="pinEnter" style="margin-top:1rem;">OK</button>
-    </div>
-  </div>
+      <span class="auth-eyebrow" id="pinEventBadge">Panel Organizador</span>
+      <h1 id="pinTitle" data-i18n="admin_pin_title">Acceso Organizador</h1>
+      <p class="auth-subtitle" id="pinSubtitle" data-i18n="admin_pin_subtitle">Ingresa el PIN para administrar el intercambio</p>
 
-  <!-- ==================== REGISTRATION ==================== -->
-  <div class="register-overlay hidden" id="registerOverlay">
-    <div class="register-box">
-      <h1 id="regTitle"></h1>
-      <p class="event-name" id="regEventName"></p>
-      <p class="subtitle" id="regSubtitle"></p>
-      <div class="form-group">
-        <input type="text" id="regName" maxlength="30" autofocus>
-      </div>
-      <p style="font-weight:600;margin-bottom:0.5rem;" id="regAvatarLabel"></p>
-      <div class="avatar-picker" id="avatarPicker"></div>
-      <button class="btn btn-christmas" id="regEnter" style="margin-top:1rem;"></button>
-      <!-- Lang + Theme toggle on register -->
-      <div style="margin-top:1.5rem;display:flex;gap:0.5rem;justify-content:center;">
-        <button class="lang-toggle" id="regLangToggle" style="background:var(--bg-card-alt);color:var(--text-primary);border:2px solid var(--border-color);">ES / EN</button>
-        <button class="lang-toggle" id="regThemeToggle" style="background:var(--bg-card-alt);color:var(--text-primary);border:2px solid var(--border-color);" onclick="toggleTheme()"><i class="fas fa-moon"></i></button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ==================== HEADER ==================== -->
-  <header id="mainHeader" class="hidden">
-    <div class="header-top">
-      <span class="header-title"><i class="fas fa-gift"></i> <span data-i18n="admin_panel">Panel de Administración</span></span>
-      <div class="header-controls">
-        <div class="user-badge" id="userBadge">
-          <span id="userAvatar" style="font-size:1.5rem;display:none;"></span>
-          <span id="userName"></span>
+      <form id="pinForm" autocomplete="off">
+        <div class="form-group">
+          <input
+            type="password"
+            id="pinInput"
+            maxlength="12"
+            inputmode="numeric"
+            placeholder="••••"
+            style="text-align:center;font-size:1.35rem;letter-spacing:0.4rem;"
+            required
+          >
         </div>
-        <button class="theme-toggle" id="themeToggle" title="Dark/Light"><i class="fas fa-moon"></i></button>
-        <button class="lang-toggle" id="langToggle">ES</button>
-        <button class="theme-toggle" id="logoutAdmin" title="Logout"><i class="fas fa-sign-out-alt"></i></button>
+        <button type="submit" class="btn btn-festive btn-block" id="pinEnter">
+          <i class="fas fa-unlock"></i>
+          <span data-i18n="admin_pin_enter">Desbloquear</span>
+        </button>
+      </form>
+
+      <div class="auth-footer">
+        <div class="auth-toggles">
+          <button type="button" class="lang-pill" id="pinLangBtn">ES</button>
+          <button type="button" class="icon-btn" id="pinThemeBtn" aria-label="Theme">
+            <i class="fas fa-sun"></i>
+          </button>
+        </div>
+        <a href="my-list.html" class="organizer-link">
+          <i class="fas fa-gift"></i>
+          <span data-i18n="go_to_participant">Ir a Participantes</span>
+        </a>
       </div>
     </div>
-    <nav>
-      <button class="nav-btn active" data-section="config"><i class="fas fa-cog"></i> <span data-i18n="nav_config">Config</span></button>
-      <button class="nav-btn" data-section="families"><i class="fas fa-users"></i> <span data-i18n="nav_families">Familias</span></button>
-      <button class="nav-btn" data-section="wishlists"><i class="fas fa-list"></i> <span data-i18n="nav_wishlists">Listas</span></button>
-      <button class="nav-btn" data-section="sorteo"><i class="fas fa-random"></i> <span data-i18n="nav_sorteo">Sorteo</span></button>
-      <button class="nav-btn" data-section="export"><i class="fas fa-file-excel"></i> <span data-i18n="nav_export">Exportar</span></button>
-      <a href="my-list.html" class="nav-btn" style="text-decoration:none;"><i class="fas fa-external-link-alt"></i> Participant</a>
-    </nav>
+  </div>
+
+  <!-- ==================== STICKY TOP APP BAR ==================== -->
+  <header id="mainHeader" class="app-topbar hidden">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <img src="assets/icons/favicon.svg" alt="" class="brand-logo">
+        <div class="brand-titles">
+          <span class="brand-title" data-i18n="admin_panel">Panel Organizador</span>
+          <span class="brand-sub" id="headerEventSub">Intercambio Familiar</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="icon-btn hidden" id="headerInstallBtn" title="Install App">
+          <i class="fas fa-download"></i>
+        </button>
+        <a href="my-list.html" class="user-pill" style="text-decoration:none;" data-i18n-title="participant_portal">
+          <span class="user-pill-avatar">🎁</span>
+          <span class="user-pill-name" data-i18n="participant_portal">Portal Participante</span>
+        </a>
+        <button type="button" class="lang-pill" id="langToggle">ES</button>
+        <button type="button" class="icon-btn" id="themeToggle" aria-label="Theme">
+          <i class="fas fa-sun"></i>
+        </button>
+        <button type="button" class="icon-btn" id="logoutAdmin" data-i18n-title="logout">
+          <i class="fas fa-right-from-bracket"></i>
+        </button>
+      </div>
+    </div>
   </header>
 
-  <main id="mainContent" class="hidden">
-    <!-- CONFIG -->
+  <!-- ==================== PWA INSTALL BANNER ==================== -->
+  <div id="pwaInstallBanner" class="pwa-banner hidden"></div>
+
+  <!-- ==================== NAVIGATION (5 TABS: BOTTOM ON MOBILE, TOP ON DESKTOP) ==================== -->
+  <nav id="mainNav" class="app-nav hidden" aria-label="Admin Navigation">
+    <button type="button" class="nav-btn active" data-section="config">
+      <i class="fas fa-sliders"></i>
+      <span data-i18n="nav_config">Config</span>
+    </button>
+    <button type="button" class="nav-btn" data-section="families">
+      <i class="fas fa-people-roof"></i>
+      <span data-i18n="nav_families">Familias</span>
+      <span id="familiesReqBadge" class="nav-badge hidden">0</span>
+    </button>
+    <button type="button" class="nav-btn" data-section="wishlists">
+      <i class="fas fa-gifts"></i>
+      <span data-i18n="nav_wishlists">Listas</span>
+    </button>
+    <button type="button" class="nav-btn" data-section="sorteo">
+      <i class="fas fa-wand-magic-sparkles"></i>
+      <span data-i18n="nav_sorteo">Sorteo</span>
+    </button>
+    <button type="button" class="nav-btn" data-section="export">
+      <i class="fas fa-file-excel"></i>
+      <span data-i18n="nav_export">Exportar</span>
+    </button>
+  </nav>
+
+  <!-- ==================== MAIN CONTENT ==================== -->
+  <main id="mainContent" class="app-main hidden">
+    <!-- SECTION 1: CONFIG -->
     <section id="config" class="section active">
       <div class="card">
-        <h2><i class="fas fa-sliders-h"></i> <span data-i18n="config_title">Configuración General</span></h2>
-        <div class="form-group">
-          <label data-i18n="config_max_gifts">Máximo de regalos por persona:</label>
-          <input type="number" id="maxGifts" min="1" max="20" value="5">
-        </div>
-        <div class="form-group">
-          <label data-i18n="config_event_name">Nombre del evento:</label>
-          <input type="text" id="eventName" value="Intercambio Navidad 2025">
-        </div>
-        <div class="form-group">
-          <label data-i18n="config_budget">Presupuesto máximo (opcional):</label>
-          <input type="text" id="budget" placeholder="$500 MXN">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">
+              <i class="fas fa-sliders"></i>
+              <span data-i18n="config_title">Configuración del Evento</span>
+            </h2>
+          </div>
         </div>
 
-        <h3 style="margin:1.5rem 0 0.5rem;color:var(--red);"><i class="fas fa-lock"></i> <span data-i18n="admin_pin_title">Admin PIN</span></h3>
         <div class="form-group">
-          <label data-i18n="admin_pin_label">PIN de administrador:</label>
-          <input type="password" id="adminPin" placeholder="1234" maxlength="10" inputmode="numeric">
+          <label for="eventName" data-i18n="config_event_name">Nombre del evento:</label>
+          <input type="text" id="eventName" placeholder="Intercambio Navidad 2026">
         </div>
-        <p style="color:var(--text-secondary);font-size:0.85rem;" data-i18n="admin_pin_hint"></p>
 
-        <h3 style="margin:1.5rem 0 0.5rem;color:var(--green);"><i class="fas fa-cloud"></i> <span data-i18n="config_npoint_title">Cloud Storage (Firebase)</span></h3>
-        <p style="color:var(--text-secondary);font-size:0.85rem;"><i class="fas fa-check-circle" style="color:var(--green);"></i> Firebase Realtime Database connected</p>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="maxGifts" data-i18n="config_max_gifts">Máximo de regalos por lista:</label>
+            <input type="number" id="maxGifts" min="1" max="20" value="5">
+          </div>
+          <div class="form-group">
+            <label for="budget" data-i18n="config_budget">Presupuesto sugerido (opcional):</label>
+            <input type="text" id="budget" placeholder="$500 MXN">
+          </div>
+        </div>
 
-        <h3 style="margin:1.5rem 0 0.5rem;color:var(--gold);"><i class="fas fa-envelope"></i> <span data-i18n="config_email_title">EmailJS</span></h3>
+        <h3 class="sub-heading">
+          <i class="fas fa-shield-halved"></i>
+          <span data-i18n="admin_pin_title">Acceso Organizador</span>
+        </h3>
         <div class="form-group">
-          <label data-i18n="config_sender">Tu correo:</label>
-          <input type="email" id="senderEmail" placeholder="tu@correo.com">
+          <label for="adminPin" data-i18n="admin_pin_label">PIN de administrador:</label>
+          <input type="password" id="adminPin" placeholder="1234" maxlength="12" inputmode="numeric">
+          <small style="display:block;margin-top:0.3rem;color:var(--text-muted);font-size:0.78rem;" data-i18n="admin_pin_hint"></small>
         </div>
-        <div class="form-group">
-          <label>EmailJS Public Key:</label>
-          <input type="text" id="emailjsPublicKey" placeholder="Public key">
+
+        <h3 class="sub-heading">
+          <i class="fas fa-cloud"></i>
+          <span data-i18n="config_cloud_title">Sincronización en la Nube</span>
+        </h3>
+        <div class="notice-banner" style="margin-bottom:0.5rem;">
+          <i class="fas fa-circle-check"></i>
+          <div>
+            <strong data-i18n="config_cloud_status">Firebase Realtime Database conectado + respaldo offline activo</strong>
+          </div>
         </div>
-        <div class="form-group">
-          <label>EmailJS Service ID:</label>
-          <input type="text" id="emailjsServiceId" placeholder="service_xxxxx">
+
+        <h3 class="sub-heading">
+          <i class="fas fa-envelope-open-text"></i>
+          <span data-i18n="config_email_title">Notificaciones por Correo (EmailJS)</span>
+        </h3>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="senderEmail" data-i18n="config_sender">Tu correo (organizador):</label>
+            <input type="email" id="senderEmail" placeholder="tu@correo.com">
+          </div>
+          <div class="form-group">
+            <label for="emailjsPublicKey">EmailJS Public Key:</label>
+            <input type="text" id="emailjsPublicKey" placeholder="Public Key">
+          </div>
+          <div class="form-group">
+            <label for="emailjsServiceId">EmailJS Service ID:</label>
+            <input type="text" id="emailjsServiceId" placeholder="service_xxxxx">
+          </div>
+          <div class="form-group">
+            <label for="emailjsTemplateId">EmailJS Template ID:</label>
+            <input type="text" id="emailjsTemplateId" placeholder="template_xxxxx">
+          </div>
         </div>
-        <div class="form-group">
-          <label>EmailJS Template ID:</label>
-          <input type="text" id="emailjsTemplateId" placeholder="template_xxxxx">
-        </div>
-        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
-          <button class="btn btn-primary" id="saveConfig"><i class="fas fa-save"></i> <span data-i18n="config_save">Guardar</span></button>
+
+        <div style="margin-top:0.75rem;">
+          <button type="button" class="btn btn-primary btn-block" id="saveConfig" data-requires-online="true">
+            <i class="fas fa-floppy-disk"></i>
+            <span data-i18n="config_save">Guardar Configuración</span>
+          </button>
         </div>
 
         <div class="help-box">
-          <h3><i class="fas fa-info-circle"></i> <span data-i18n="emailjs_help_title"></span></h3>
+          <h3>
+            <i class="fas fa-circle-info"></i>
+            <span data-i18n="emailjs_help_title">¿Cómo configurar EmailJS?</span>
+          </h3>
           <ol>
             <li data-i18n-html="emailjs_step1"></li>
             <li data-i18n-html="emailjs_step2"></li>
@@ -129,88 +225,222 @@
       </div>
     </section>
 
-    <!-- FAMILIES -->
+    <!-- SECTION 2: FAMILIES -->
     <section id="families" class="section">
       <div class="card hidden" id="extraRequestsCard">
-        <h2><i class="fas fa-bell"></i> Pending Requests</h2>
+        <div class="section-header" style="margin-bottom:0.75rem;">
+          <h2 class="section-title">
+            <i class="fas fa-bell"></i>
+            <span data-i18n="pending_requests_title">Solicitudes de Espacio Extra</span>
+          </h2>
+        </div>
         <div id="extraRequestsList"></div>
       </div>
+
       <div class="card">
-        <h2><i class="fas fa-user-plus"></i> <span data-i18n="families_title">Agregar Familia</span></h2>
-        <div class="form-row">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">
+              <i class="fas fa-people-roof"></i>
+              <span data-i18n="families_title">Familias y Grupos</span>
+            </h2>
+            <p class="section-subtitle" data-i18n="families_subtitle"></p>
+          </div>
+        </div>
+
+        <form id="addFamilyForm" class="form-row" autocomplete="off">
           <div class="form-group">
-            <label data-i18n="families_name_label">Nombre:</label>
+            <label for="familyName" data-i18n="families_name_label">Nombre de la familia o grupo:</label>
             <input type="text" id="familyName" data-i18n-placeholder="families_name_placeholder">
           </div>
-          <button class="btn btn-primary" id="addFamily"><i class="fas fa-plus"></i> <span data-i18n="families_add">Agregar</span></button>
-        </div>
+          <button type="submit" class="btn btn-primary" id="addFamily" data-requires-online="true">
+            <i class="fas fa-plus"></i>
+            <span data-i18n="families_add">Crear Familia</span>
+          </button>
+        </form>
       </div>
+
       <div id="familiesList"></div>
     </section>
 
-    <!-- WISHLISTS -->
+    <!-- SECTION 3: WISHLISTS & LINKS -->
     <section id="wishlists" class="section">
-      <div class="card">
-        <h2><i class="fas fa-gifts"></i> <span data-i18n="wishlists_title">Listas de Deseos</span></h2>
-        <div class="form-group">
-          <label>Selecciona:</label>
-          <select id="wishlistPerson"></select>
-        </div>
-        <div id="wishlistForm" class="hidden">
-          <div id="wishlistItems"></div>
-          <button class="btn btn-secondary" id="addWishItem"><i class="fas fa-plus"></i> <span data-i18n="wishlists_add_gift">Agregar Regalo</span></button>
-          <button class="btn btn-primary" id="saveWishlist"><i class="fas fa-save"></i> <span data-i18n="wishlists_save">Guardar</span></button>
-        </div>
-      </div>
-      <div class="card" id="allWishlistsCard">
-        <h2><i class="fas fa-gifts"></i> All Wishlists Overview</h2>
-        <div id="allWishlistsView"></div>
-      </div>
       <div class="card" id="urlsCard">
-        <h2><i class="fas fa-link"></i> <span data-i18n="wishlists_urls_title">URLs Individuales</span></h2>
-        <p style="color:var(--text-secondary);margin-bottom:1rem;">
-          <span data-i18n="wishlists_urls_desc"></span> <strong data-i18n="wishlists_urls_requires"></strong>
-        </p>
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">
+              <i class="fas fa-share-nodes"></i>
+              <span data-i18n="wishlists_urls_title">Enlaces Directos por Participante</span>
+            </h2>
+            <p class="section-subtitle" data-i18n="wishlists_urls_desc"></p>
+          </div>
+        </div>
         <div id="memberUrls"></div>
       </div>
-    </section>
 
-    <!-- SORTEO -->
-    <section id="sorteo" class="section">
       <div class="card">
-        <h2><i class="fas fa-magic"></i> <span data-i18n="sorteo_title">¡Hora del Sorteo!</span></h2>
-        <div id="sorteoStatus"></div>
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">
+              <i class="fas fa-gifts"></i>
+              <span data-i18n="wishlists_title">Gestión de Listas de Deseos</span>
+            </h2>
+          </div>
+          <button type="button" class="btn btn-festive btn-sm hidden" id="addWishItem" data-requires-online="true">
+            <i class="fas fa-plus"></i>
+            <span data-i18n="wishlists_add_gift">Agregar Regalo</span>
+          </button>
+        </div>
 
-        <button class="btn btn-christmas" id="startSorteo"><i class="fas fa-play"></i> <span data-i18n="sorteo_start">¡Iniciar!</span></button>
-        <button class="btn btn-secondary" id="testEmail" style="display:block;margin:0.5rem auto;"><i class="fas fa-flask"></i> Test Email (send to all)</button>
-        <div id="sorteoResults" class="hidden"></div>
+        <div class="form-group">
+          <label for="wishlistPerson" data-i18n="wishlists_select_label">Consultar o editar lista de:</label>
+          <select id="wishlistPerson"></select>
+        </div>
+
+        <div id="wishlistForm" class="hidden">
+          <div id="wishlistItems" class="gift-list"></div>
+        </div>
+      </div>
+
+      <div class="card" id="allWishlistsCard">
+        <div class="section-header">
+          <h2 class="section-title">
+            <i class="fas fa-clipboard-list"></i>
+            <span data-i18n="wishlists_overview_title">Resumen General de Listas</span>
+          </h2>
+        </div>
+        <div id="allWishlistsView"></div>
       </div>
     </section>
 
-    <!-- EXPORT -->
+    <!-- SECTION 4: SORTEO (WITH ANTI-SPOILERS) -->
+    <section id="sorteo" class="section">
+      <div class="card">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">
+              <i class="fas fa-wand-magic-sparkles"></i>
+              <span data-i18n="sorteo_title">Sorteo de Amigo Secreto</span>
+            </h2>
+            <p class="section-subtitle" data-i18n="sorteo_subtitle"></p>
+          </div>
+        </div>
+
+        <div id="sorteoStatus" class="status-stack"></div>
+
+        <div style="display:flex;gap:0.65rem;flex-wrap:wrap;margin-bottom:0.5rem;">
+          <button type="button" class="btn btn-festive" id="startSorteo" style="flex:1;min-width:200px;" data-requires-online="true">
+            <i class="fas fa-shuffle"></i>
+            <span data-i18n="sorteo_start">Realizar Sorteo</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="testEmail" data-requires-online="true">
+            <i class="fas fa-flask"></i>
+            <span data-i18n="sorteo_test_email">Enviar correo de prueba a todos</span>
+          </button>
+        </div>
+
+        <div id="sorteoResults" class="hidden" style="margin-top:1.35rem;padding-top:1.2rem;border-top:1px solid var(--border-subtle);"></div>
+      </div>
+    </section>
+
+    <!-- SECTION 5: EXPORT -->
     <section id="export" class="section">
       <div class="card">
-        <h2><i class="fas fa-file-excel"></i> <span data-i18n="export_title">Exportar Datos</span></h2>
-        <p style="color:var(--text-secondary);margin-bottom:1.5rem;" data-i18n="export_desc"></p>
-        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
-          <button class="btn btn-primary" id="exportParticipants"><i class="fas fa-users"></i> <span data-i18n="export_participants">Participantes</span></button>
-          <button class="btn btn-primary" id="exportWishlists"><i class="fas fa-gifts"></i> <span data-i18n="export_wishlists">Listas</span></button>
-          <button class="btn btn-primary" id="exportSorteo"><i class="fas fa-random"></i> <span data-i18n="export_sorteo">Sorteo</span></button>
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">
+              <i class="fas fa-file-excel"></i>
+              <span data-i18n="export_title">Respaldo y Exportación Excel</span>
+            </h2>
+            <p class="section-subtitle" data-i18n="export_desc"></p>
+          </div>
         </div>
-        <button class="btn btn-christmas" id="exportAll"><i class="fas fa-download"></i> <span data-i18n="export_all">Exportar Todo</span></button>
+
+        <div class="export-grid">
+          <button type="button" class="btn btn-secondary" id="exportParticipants">
+            <i class="fas fa-users"></i>
+            <span data-i18n="export_participants">Participantes</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="exportWishlists">
+            <i class="fas fa-gifts"></i>
+            <span data-i18n="export_wishlists">Listas de Deseos</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="exportSorteo">
+            <i class="fas fa-shuffle"></i>
+            <span data-i18n="export_sorteo">Parejas del Sorteo</span>
+          </button>
+        </div>
+
+        <button type="button" class="btn btn-primary btn-block" id="exportAll">
+          <i class="fas fa-download"></i>
+          <span data-i18n="export_all">Descargar Reporte Completo (.xlsx)</span>
+        </button>
       </div>
     </section>
   </main>
 
-  <!-- MODAL -->
-  <div class="modal-overlay hidden" id="modalOverlay">
-    <div class="modal">
-      <div class="modal-icon"><i class="fas fa-check-circle"></i></div>
-      <h2 id="modalTitle"></h2>
-      <p id="modalMessage"></p>
-      <div class="modal-actions">
-        <button class="btn btn-primary" id="modalSendEmail"><i class="fas fa-envelope"></i> <span data-i18n="sorteo_send_email">Enviar Correos</span></button>
-        <button class="btn btn-secondary" id="modalClose"><span data-i18n="close">Cerrar</span></button>
+  <!-- ==================== ADMIN GIFT BOTTOM SHEET EDITOR ==================== -->
+  <div id="adminGiftSheet" class="sheet-overlay hidden" role="dialog" aria-modal="true">
+    <div class="bottom-sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3>
+          <i class="fas fa-gift"></i>
+          <span id="adminGiftSheetTitle">Agregar Deseo</span>
+        </h3>
+        <button type="button" class="icon-btn btn-ghost" id="closeAdminGiftSheet" aria-label="Close">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+
+      <form id="adminGiftForm" autocomplete="off">
+        <div class="form-group">
+          <label for="adminGiftTitle" data-i18n="gift_title_label">¿Qué te gustaría recibir? *</label>
+          <input type="text" id="adminGiftTitle" maxlength="100" required data-i18n-placeholder="gift_title_placeholder">
+        </div>
+        <div class="form-group">
+          <label for="adminGiftDesc" data-i18n="gift_desc_label">Talla, color o modelo</label>
+          <input type="text" id="adminGiftDesc" maxlength="140" data-i18n-placeholder="gift_desc_placeholder">
+        </div>
+        <div class="form-group">
+          <label for="adminGiftLink" data-i18n="gift_link_label">Enlace de referencia o tienda (opcional)</label>
+          <input type="url" id="adminGiftLink" data-i18n-placeholder="gift_link_placeholder">
+        </div>
+        <div class="form-group">
+          <label for="adminGiftImage" data-i18n="gift_image_label">URL de foto del producto (opcional)</label>
+          <input type="url" id="adminGiftImage" data-i18n-placeholder="gift_image_placeholder">
+        </div>
+        <div class="form-group">
+          <label for="adminGiftNotes" data-i18n="gift_notes_label">Notas adicionales</label>
+          <textarea id="adminGiftNotes" rows="2" maxlength="220" data-i18n-placeholder="gift_notes_placeholder"></textarea>
+        </div>
+
+        <div class="sheet-footer">
+          <button type="button" class="btn btn-secondary" id="cancelAdminGiftSheet" data-i18n="cancel">Cancelar</button>
+          <button type="submit" class="btn btn-festive" id="saveAdminGiftBtn" data-requires-online="true">
+            <i class="fas fa-check"></i>
+            <span data-i18n="save">Guardar</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== POST-DRAW EMAIL SHEET / MODAL ==================== -->
+  <div class="sheet-overlay hidden" id="modalOverlay" role="dialog" aria-modal="true">
+    <div class="bottom-sheet" style="text-align:center;">
+      <div class="sheet-handle"></div>
+      <div class="empty-state-icon" style="margin-top:0.5rem;background:var(--accent-green-soft);color:var(--accent-green);">
+        <i class="fas fa-circle-check"></i>
+      </div>
+      <h3 id="modalTitle" style="font-family:var(--font-display);font-size:1.35rem;margin-bottom:0.4rem;"></h3>
+      <p id="modalMessage" style="color:var(--text-secondary);font-size:0.9rem;margin-bottom:1.25rem;"></p>
+      <div class="sheet-footer">
+        <button type="button" class="btn btn-secondary" id="modalClose" data-i18n="close">Cerrar</button>
+        <button type="button" class="btn btn-primary" id="modalSendEmail" data-requires-online="true">
+          <i class="fas fa-paper-plane"></i>
+          <span data-i18n="sorteo_send_email">Enviar Correos del Sorteo</span>
+        </button>
       </div>
     </div>
   </div>
@@ -219,8 +449,7 @@
 
   <script src="js/storage.js"></script>
   <script src="js/i18n.js"></script>
+  <script src="js/pwa.js"></script>
   <script src="js/app.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js" async></script>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" async></script>
 </body>
 </html>

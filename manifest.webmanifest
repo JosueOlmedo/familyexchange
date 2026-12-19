@@ -1,0 +1,63 @@
+{
+  "id": "./my-list.html",
+  "name": "Intercambio Familiar",
+  "short_name": "Intercambio",
+  "description": "Organiza tu intercambio familiar, listas de deseos, mensajes anónimos y amigo secreto.",
+  "start_url": "./my-list.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b1411",
+  "theme_color": "#0b1411",
+  "lang": "es-MX",
+  "categories": ["lifestyle", "social"],
+  "icons": [
+    {
+      "src": "assets/icons/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Mi Lista de Deseos",
+      "short_name": "Mi Lista",
+      "description": "Consulta y edita tus deseos del intercambio",
+      "url": "./my-list.html#mylist",
+      "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Mi Amigo Secreto",
+      "short_name": "Mi Amigo",
+      "description": "Ver la persona que te tocó y su lista",
+      "url": "./my-list.html#result",
+      "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Panel Organizador",
+      "short_name": "Admin",
+      "description": "Administrar familias, configuración y sorteo",
+      "url": "./index.html",
+      "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#142821"/>
+      <stop offset="100%" stop-color="#09120f"/>
+    </linearGradient>
+    <linearGradient id="boxGrad" x1="120" y1="180" x2="392" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d64045"/>
+      <stop offset="100%" stop-color="#9e2a2b"/>
+    </linearGradient>
+    <linearGradient id="lidGrad" x1="104" y1="168" x2="408" y2="232" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e35358"/>
+      <stop offset="100%" stop-color="#b52b31"/>
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="180" y1="100" x2="332" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f5d592"/>
+      <stop offset="50%" stop-color="#e6b86a"/>
+      <stop offset="100%" stop-color="#c48a2c"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Cozy Winter Evergreen Background -->
+  <rect width="512" height="512" rx="116" fill="url(#bgGrad)"/>
+  <rect x="12" y="12" width="488" height="488" rx="106" stroke="#e6b86a" stroke-opacity="0.18" stroke-width="3"/>
+
+  <!-- Subtle Winter Sparkles -->
+  <circle cx="104" cy="112" r="5" fill="#f5d592" opacity="0.65"/>
+  <circle cx="412" cy="126" r="4" fill="#ffffff" opacity="0.45"/>
+  <circle cx="92" cy="368" r="3.5" fill="#ffffff" opacity="0.35"/>
+  <circle cx="420" cy="356" r="5" fill="#f5d592" opacity="0.55"/>
+  <path d="M388 86 L392 98 L404 102 L392 106 L388 118 L384 106 L372 102 L384 98 Z" fill="#f5d592" opacity="0.75"/>
+  <path d="M124 80 L127 89 L136 92 L127 95 L124 104 L121 95 L112 92 L121 89 Z" fill="#ffffff" opacity="0.5"/>
+
+  <!-- Soft Drop Shadow -->
+  <ellipse cx="256" cy="422" rx="136" ry="18" fill="#040807" opacity="0.55"/>
+
+  <!-- Gift Box Body -->
+  <rect x="124" y="220" width="264" height="188" rx="26" fill="url(#boxGrad)"/>
+  <!-- Vertical Gold Ribbon (Body) -->
+  <rect x="232" y="220" width="48" height="188" fill="url(#goldGrad)"/>
+  <!-- Horizontal Gold Ribbon (Body) -->
+  <rect x="124" y="294" width="264" height="40" fill="url(#goldGrad)"/>
+
+  <!-- Lid Shadow -->
+  <rect x="124" y="228" width="264" height="14" fill="#631517" opacity="0.35"/>
+
+  <!-- Gift Box Lid -->
+  <rect x="106" y="172" width="300" height="60" rx="18" fill="url(#lidGrad)"/>
+  <!-- Vertical Gold Ribbon (Lid) -->
+  <rect x="230" y="172" width="52" height="60" fill="url(#goldGrad)"/>
+
+  <!-- Champagne Gold Bow Loops -->
+  <path d="M256 172 C226 172, 168 148, 180 116 C190 92, 236 112, 256 164 Z" fill="url(#goldGrad)"/>
+  <path d="M256 172 C286 172, 344 148, 332 116 C322 92, 276 112, 256 164 Z" fill="url(#goldGrad)"/>
+  <!-- Inner Loop Cutouts -->
+  <path d="M242 158 C222 156, 194 142, 199 125 C204 112, 228 124, 244 154 Z" fill="#142821" opacity="0.55"/>
+  <path d="M270 158 C290 156, 318 142, 313 125 C308 112, 284 124, 268 154 Z" fill="#142821" opacity="0.55"/>
+  <!-- Bow Center Knot -->
+  <rect x="236" y="148" width="40" height="30" rx="12" fill="#f5d592"/>
+</svg>

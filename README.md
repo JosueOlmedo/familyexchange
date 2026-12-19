@@ -7,19 +7,25 @@ Aplicación web para organizar intercambios de regalos navideños entre familias
 ## 📁 Estructura del Proyecto
 
 ```
-Intercambios familiares/
-├── index.html          ← Panel de administración
-├── my-list.html        ← Portal del participante (registro/login/wishlist/resultado)
+familyexchange/
+├── index.html               ← Panel organizador (mobile-first + anti-spoilers)
+├── my-list.html             ← Portal participante (PWA + Bottom Sheet + chat)
+├── manifest.webmanifest     ← Manifiesto PWA instalable (Android / iOS / Desktop)
+├── sw.js                    ← Service Worker (App Shell + activos estáticos)
+├── .gitignore               ← Protección de credenciales locales y exportaciones Excel
 ├── css/
-│   └── styles.css      ← Estilos con dark/light mode y tema navideño
+│   └── styles.css           ← Sistema de diseño "Cozy Winter" (Dark & Light)
 ├── js/
-│   ├── app.js          ← Lógica principal del admin ✅
-│   ├── i18n.js         ← Traducciones español/inglés ✅
-│   └── storage.js      ← Módulo Firebase Realtime Database ✅
-├── assets/             ← Recursos estáticos
-├── README.md           ← Este archivo
-├── CHANGELOG.md        ← Historial de cambios
-└── FLOW-DIAGRAM.md     ← Diagrama de flujo y análisis de vulnerabilidades
+│   ├── app.js               ← Lógica del panel organizador ✅
+│   ├── participant.js       ← Lógica modular del portal participante ✅
+│   ├── pwa.js               ← Instalación guiada Android/iOS y estado offline ✅
+│   ├── i18n.js              ← Diccionario bilingüe unificado ES/EN ✅
+│   └── storage.js           ← Firebase RTDB + snapshots offline sanitizados ✅
+├── assets/
+│   └── icons/               ← Íconos PWA (SVG, 180x180, 192x192, 512x512, maskable)
+├── README.md                ← Documentación general y roadmap
+├── CHANGELOG.md             ← Historial de versiones
+└── FLOW-DIAGRAM.md          ← Diagrama de flujo y arquitectura
 ```
 
 ---
@@ -144,7 +150,15 @@ Dashboard: Mi Lista | Mi Amigo + Logout + Dark/Light + ES/EN
 
 ---
 
-## 🎯 Próximos Pasos
+## 🎯 Próximos Pasos (Roadmap Futuro)
 
-1. 🟢 Testing end-to-end
-2. 🟢 Pulido UI/UX
+1. **Seguridad avanzada**:
+   - Hash `SHA-256` en navegador para `adminPin` y contraseñas de participantes (retrocompatible).
+   - Reglas de seguridad en Firebase RTDB (`database.rules.json`) + inyección opcional de `FIREBASE_CONFIG` vía GitHub Actions Secrets y restricción HTTP Referrer.
+2. **Multi-Sorteo con llaves y vigencia**:
+   - Identificador/llave única por sorteo para soportar múltiples intercambios activos en paralelo sin sobrescribirse.
+   - Periodos de vigencia (fecha de inicio y fin) y **sellado de sorteos** concluidos.
+3. **Archivado histórico y performance**:
+   - Mover sorteos pasados/cerrados a un nodo histórico separado (`/exchange/archives/{exchangeKey}`) para mantener ligeras las lecturas activas.
+4. **Catálogo reutilizable de Familias y Participantes**:
+   - Separar el padrón base de familias/integrantes de cada evento para reutilizarlos con un clic en nuevos sorteos de temporada (Navidad, Reyes, cumpleaños, etc.).

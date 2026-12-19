@@ -1,5 +1,24 @@
 # 📋 CHANGELOG
 
+## [3.0.0] - Cozy Winter UI/UX & Installable PWA ✅
+
+### Added
+- Installable Progressive Web App (`manifest.webmanifest`, custom Cozy Winter PNG/SVG icon suite, and `sw.js` Service Worker)
+- Offline read-only snapshot mode in `storage.js` + live offline indicator banner for checking wishlists in stores without signal
+- Guided PWA install prompt for Android (`beforeinstallprompt`) and step-by-step Safari sheet for iPhone/iPad (`js/pwa.js`)
+- Persistent participant device session with 1-tap **"Cambiar persona"** switcher and `sessionStorage` Admin PIN persistence
+- Native-style mobile Bottom Navigation Bar (3 tabs in Participant, 5 tabs in Admin) with safe-area inset support
+- Compact visual gift cards + Bottom Sheet gift editor with immediate Firebase save
+- Dedicated **Mensajes** tab separating anonymous chats into two clear threads (*Quien me regala* vs *A quien le regalo*)
+- Anti-spoiler reveal guards in both Participant (*Mi Amigo*) and Admin (*Sorteo* pairings)
+
+### Changed & Fixed
+- Complete **Cozy Winter** visual redesign (`Fraunces` + `Plus Jakarta Sans`, refined dark/light themes, subtle GPU-friendly winter ambiance)
+- Extracted participant logic into `js/participant.js` and unified bilingual ES/EN dictionary in `js/i18n.js`
+- Fixed `clearSorteo()` orphan DOM reference crash, Firebase object-to-array normalization in `saveMember`, encoding typos, and duplicate listener binding on language toggle
+
+---
+
 ## [2.0.0] - Firebase Migration ✅
 
 ### Breaking Changes

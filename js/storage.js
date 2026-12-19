@@ -1,63 +1,172 @@
-// ==================== FIREBASE STORAGE ====================
-// Atomic operations per path — no more full-file overwrites
-// Each write only touches its specific path in the database
+// ==================== FIREBASE STORAGE + OFFLINE SNAPSHOTS ====================
+// Atomic operations per path — no full-file overwrites.
+// Stores read-only snapshots in localStorage so installed PWAs work offline in stores.
 
-const FIREBASE_CONFIG = {
+const FIREBASE_CONFIG = (typeof window !== 'undefined' && window.FIREBASE_CONFIG_OVERRIDE) || {
   apiKey: "AIzaSyC94_jxcbZCPxNayFitDZWwKTY6TCRC5dQ",
   authDomain: "familiexchange.firebaseapp.com",
   databaseURL: "https://familiexchange-default-rtdb.firebaseio.com",
   projectId: "familiexchange"
 };
 
+const SNAPSHOT_STORAGE_KEY = 'intercambio_offline_snapshot_v3';
+
 const CloudStorage = {
   dbUrl: FIREBASE_CONFIG.databaseURL,
   ready: true,
+  isOffline: false,
+  lastSync: null,
 
   init() {
-    // No-op: Firebase URL is hardcoded
+    // Firebase URL is pre-configured
   },
 
   isConfigured() {
     return true;
   },
 
-  // Read entire state (converts Firebase objects back to arrays)
+  // Convert Firebase object {0:{...},1:{...}} to array [{...},{...}]
+  _toArray(obj) {
+    if (Array.isArray(obj)) return obj.filter(Boolean);
+    if (!obj || typeof obj !== 'object') return [];
+    return Object.keys(obj)
+      .sort((a, b) => Number(a) - Number(b))
+      .map((k) => obj[k])
+      .filter(Boolean);
+  },
+
+  _normalizeFamilies(families) {
+    return this._toArray(families).map((f) => ({
+      ...f,
+      members: this._toArray(f.members || {})
+    }));
+  },
+
+  _normalizeState(raw) {
+    if (!raw || typeof raw !== 'object') return {};
+    const data = { ...raw };
+    if (data.families) {
+      data.families = this._normalizeFamilies(data.families);
+    }
+    if (data.wishlists && typeof data.wishlists === 'object') {
+      const normalizedWishlists = {};
+      for (const key in data.wishlists) {
+        normalizedWishlists[key] = this._toArray(data.wishlists[key]);
+      }
+      data.wishlists = normalizedWishlists;
+    }
+    if (data.sorteoResult) {
+      data.sorteoResult = this._toArray(data.sorteoResult);
+    }
+    if (data.messages && typeof data.messages === 'object') {
+      const normalizedMsgs = {};
+      for (const key in data.messages) {
+        normalizedMsgs[key] = this._toArray(data.messages[key]);
+      }
+      data.messages = normalizedMsgs;
+    }
+    return data;
+  },
+
+  _readSnapshots() {
+    try {
+      return JSON.parse(localStorage.getItem(SNAPSHOT_STORAGE_KEY) || '{}') || {};
+    } catch {
+      return {};
+    }
+  },
+
+  _writeSnapshot(section, value) {
+    try {
+      const all = this._readSnapshots();
+      all[section] = section === 'state' ? this._sanitizeStateForCache(value) : value;
+      all._timestamp = new Date().toISOString();
+      this.lastSync = all._timestamp;
+      localStorage.setItem(SNAPSHOT_STORAGE_KEY, JSON.stringify(all));
+    } catch (e) {
+      console.warn('Snapshot cache skipped:', e);
+    }
+  },
+
+  // Strip sensitive fields (PIN, EmailJS keys, plaintext passwords) before persisting to localStorage
+  _sanitizeStateForCache(state) {
+    if (!state || typeof state !== 'object') return state;
+    const copy = JSON.parse(JSON.stringify(state));
+    if (copy.config && typeof copy.config === 'object') {
+      delete copy.config.adminPin;
+      delete copy.config.emailjsPublicKey;
+      delete copy.config.emailjsServiceId;
+      delete copy.config.emailjsTemplateId;
+      delete copy.config.senderEmail;
+    }
+    if (Array.isArray(copy.families)) {
+      copy.families = copy.families.map((f) => ({
+        ...f,
+        members: (f.members || []).map((m) => {
+          const safeMember = { ...m };
+          if (safeMember.password) {
+            safeMember.password = '__PROTECTED__';
+          }
+          return safeMember;
+        })
+      }));
+    }
+    return copy;
+  },
+
+  _emitConnectivity(offline) {
+    const snaps = this._readSnapshots();
+    this.isOffline = offline;
+    this.lastSync = snaps._timestamp || this.lastSync;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('storage:connectivity', {
+          detail: { offline, timestamp: this.lastSync }
+        })
+      );
+    }
+  },
+
+  _ensureOnline() {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this._emitConnectivity(true);
+      return false;
+    }
+    return true;
+  },
+
+  // Read entire state (converts Firebase objects back to arrays, falls back to offline snapshot)
   async load() {
     try {
-      const res = await fetch(`${this.dbUrl}/exchange.json`);
+      if (!this._ensureOnline()) throw new Error('Navigator offline');
+      const res = await fetch(`${this.dbUrl}/exchange.json`, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (!data) return {};
-      // Firebase stores arrays as objects with numeric keys — convert back
-      if (data.families) data.families = this._toArray(data.families).map(f => ({ ...f, members: this._toArray(f.members || {}) }));
-      if (data.wishlists) {
-        for (const key in data.wishlists) {
-          data.wishlists[key] = this._toArray(data.wishlists[key]);
-        }
-      }
-      if (data.sorteoResult) data.sorteoResult = this._toArray(data.sorteoResult);
+      const raw = (await res.json()) || {};
+      const data = this._normalizeState(raw);
+      this._writeSnapshot('state', data);
+      this._emitConnectivity(false);
       return data;
     } catch (e) {
-      console.error('Firebase load error:', e);
+      console.warn('Firebase load fallback to cache:', e);
+      const snaps = this._readSnapshots();
+      if (snaps.state) {
+        this._emitConnectivity(true);
+        return { ...snaps.state, _offline: true };
+      }
       return null;
     }
   },
 
-  // Convert Firebase object {0:{...},1:{...}} to array [{...},{...}]
-  _toArray(obj) {
-    if (Array.isArray(obj)) return obj;
-    if (!obj || typeof obj !== 'object') return [];
-    return Object.keys(obj).sort((a,b) => a-b).map(k => obj[k]).filter(Boolean);
-  },
-
   // Write entire state (admin full sync)
   async save(data) {
+    if (!this._ensureOnline()) return false;
     try {
       const res = await fetch(`${this.dbUrl}/exchange.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
       });
+      if (res.ok) this._emitConnectivity(false);
       return res.ok;
     } catch (e) {
       console.error('Firebase save error:', e);
@@ -67,6 +176,7 @@ const CloudStorage = {
 
   // ATOMIC: Save only config
   async saveConfig(config) {
+    if (!this._ensureOnline()) return false;
     try {
       const res = await fetch(`${this.dbUrl}/exchange/config.json`, {
         method: 'PUT',
@@ -82,6 +192,7 @@ const CloudStorage = {
 
   // ATOMIC: Save only families array
   async saveFamilies(families) {
+    if (!this._ensureOnline()) return false;
     try {
       const res = await fetch(`${this.dbUrl}/exchange/families.json`, {
         method: 'PUT',
@@ -97,12 +208,21 @@ const CloudStorage = {
 
   // ATOMIC: Save only one member's wishlist
   async saveWishlist(memberId, items) {
+    if (!this._ensureOnline()) return false;
     try {
       const res = await fetch(`${this.dbUrl}/exchange/wishlists/${memberId}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(items)
       });
+      if (res.ok) {
+        const snaps = this._readSnapshots();
+        if (snaps.state) {
+          snaps.state.wishlists = snaps.state.wishlists || {};
+          snaps.state.wishlists[memberId] = items;
+          this._writeSnapshot('state', snaps.state);
+        }
+      }
       return res.ok;
     } catch (e) {
       console.error('Firebase saveWishlist error:', e);
@@ -110,18 +230,18 @@ const CloudStorage = {
     }
   },
 
-  // ATOMIC: Save/update a member in a family (read-modify-write on families only)
+  // ATOMIC: Save/update a member in a family (normalized read-modify-write on families)
   async saveMember(familyId, member) {
+    if (!this._ensureOnline()) return false;
     try {
-      // Read current families
-      const res = await fetch(`${this.dbUrl}/exchange/families.json`);
+      const res = await fetch(`${this.dbUrl}/exchange/families.json`, { cache: 'no-store' });
       if (!res.ok) return false;
-      const families = await res.json() || [];
+      const families = this._normalizeFamilies((await res.json()) || []);
 
-      const family = families.find(f => f.id === familyId);
+      const family = families.find((f) => f.id === familyId);
       if (!family) return false;
 
-      const idx = family.members.findIndex(m => m.id === member.id);
+      const idx = family.members.findIndex((m) => m.id === member.id);
       if (idx >= 0) {
         family.members[idx] = { ...family.members[idx], ...member };
       } else {
@@ -137,6 +257,7 @@ const CloudStorage = {
 
   // ATOMIC: Save sorteo result + date
   async saveSorteo(result, date) {
+    if (!this._ensureOnline()) return false;
     try {
       const res = await fetch(`${this.dbUrl}/exchange/sorteoResult.json`, {
         method: 'PUT',
@@ -157,6 +278,7 @@ const CloudStorage = {
 
   // ATOMIC: Clear sorteo
   async clearSorteo() {
+    if (!this._ensureOnline()) return false;
     try {
       await fetch(`${this.dbUrl}/exchange/sorteoResult.json`, { method: 'DELETE' });
       await fetch(`${this.dbUrl}/exchange/sorteoDate.json`, { method: 'DELETE' });
@@ -170,31 +292,45 @@ const CloudStorage = {
   // Read only wishlists
   async loadWishlists() {
     try {
-      const res = await fetch(`${this.dbUrl}/exchange/wishlists.json`);
-      return (await res.json()) || {};
-    } catch (e) {
-      return {};
+      if (!this._ensureOnline()) throw new Error('Offline');
+      const res = await fetch(`${this.dbUrl}/exchange/wishlists.json`, { cache: 'no-store' });
+      const raw = (await res.json()) || {};
+      const out = {};
+      for (const k in raw) out[k] = this._toArray(raw[k]);
+      return out;
+    } catch {
+      return this._readSnapshots().state?.wishlists || {};
     }
   },
 
   // Read only families
   async loadFamilies() {
     try {
-      const res = await fetch(`${this.dbUrl}/exchange/families.json`);
-      return (await res.json()) || [];
-    } catch (e) {
-      return [];
+      if (!this._ensureOnline()) throw new Error('Offline');
+      const res = await fetch(`${this.dbUrl}/exchange/families.json`, { cache: 'no-store' });
+      return this._normalizeFamilies((await res.json()) || []);
+    } catch {
+      return this._readSnapshots().state?.families || [];
     }
   },
 
   // ATOMIC: Mark gift as purchased for a receiver
   async setPurchased(receiverId, value) {
+    if (!this._ensureOnline()) return false;
     try {
       const res = await fetch(`${this.dbUrl}/exchange/purchased/${receiverId}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(value)
       });
+      if (res.ok) {
+        const snaps = this._readSnapshots();
+        if (snaps.state) {
+          snaps.state.purchased = snaps.state.purchased || {};
+          snaps.state.purchased[receiverId] = value;
+          this._writeSnapshot('state', snaps.state);
+        }
+      }
       return res.ok;
     } catch (e) {
       console.error('Firebase setPurchased error:', e);
@@ -202,18 +338,27 @@ const CloudStorage = {
     }
   },
 
-  // ATOMIC: Send anonymous message to receiver
-  async sendMessage(receiverId, message) {
+  // ATOMIC: Send anonymous message to target member
+  async sendMessage(targetId, message) {
+    if (!this._ensureOnline()) return false;
     try {
-      const res = await fetch(`${this.dbUrl}/exchange/messages/${receiverId}.json`);
+      const res = await fetch(`${this.dbUrl}/exchange/messages/${targetId}.json`, { cache: 'no-store' });
       const current = (await res.json()) || [];
-      const arr = Array.isArray(current) ? current : Object.values(current);
+      const arr = this._toArray(current);
       arr.push(message);
-      const res2 = await fetch(`${this.dbUrl}/exchange/messages/${receiverId}.json`, {
+      const res2 = await fetch(`${this.dbUrl}/exchange/messages/${targetId}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(arr)
       });
+      if (res2.ok) {
+        const snaps = this._readSnapshots();
+        if (snaps.state) {
+          snaps.state.messages = snaps.state.messages || {};
+          snaps.state.messages[targetId] = arr;
+          this._writeSnapshot('state', snaps.state);
+        }
+      }
       return res2.ok;
     } catch (e) {
       console.error('Firebase sendMessage error:', e);
@@ -221,44 +366,54 @@ const CloudStorage = {
     }
   },
 
-  // ATOMIC: Load messages for a receiver
-  async loadMessages(receiverId) {
+  // ATOMIC: Load messages for a member (with offline fallback)
+  async loadMessages(memberId) {
     try {
-      const res = await fetch(`${this.dbUrl}/exchange/messages/${receiverId}.json`);
+      if (!this._ensureOnline()) throw new Error('Offline');
+      const res = await fetch(`${this.dbUrl}/exchange/messages/${memberId}.json`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      if (!data) return [];
-      return Array.isArray(data) ? data : Object.values(data);
-    } catch (e) {
-      return [];
+      const arr = this._toArray(data);
+      const snaps = this._readSnapshots();
+      if (snaps.state) {
+        snaps.state.messages = snaps.state.messages || {};
+        snaps.state.messages[memberId] = arr;
+        this._writeSnapshot('state', snaps.state);
+      }
+      return arr;
+    } catch {
+      const cached = this._readSnapshots().state?.messages?.[memberId];
+      return this._toArray(cached);
     }
   },
 
   // ATOMIC: Request extra gift slot
-  async requestExtra(receiverId) {
+  async requestExtra(memberId) {
+    if (!this._ensureOnline()) return false;
     try {
-      const res = await fetch(`${this.dbUrl}/exchange/extraRequests/${receiverId}.json`, {
+      const res = await fetch(`${this.dbUrl}/exchange/extraRequests/${memberId}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(true)
       });
       return res.ok;
-    } catch (e) {
+    } catch {
       return false;
     }
   },
 
   // ATOMIC: Approve extra gift slots (admin)
-  async approveExtra(receiverId, count) {
+  async approveExtra(memberId, count) {
+    if (!this._ensureOnline()) return false;
     try {
-      const res = await fetch(`${this.dbUrl}/exchange/extraAllowed/${receiverId}.json`, {
+      const res = await fetch(`${this.dbUrl}/exchange/extraAllowed/${memberId}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(count)
       });
-      // Clear the request
-      await fetch(`${this.dbUrl}/exchange/extraRequests/${receiverId}.json`, { method: 'DELETE' });
+      await fetch(`${this.dbUrl}/exchange/extraRequests/${memberId}.json`, { method: 'DELETE' });
       return res.ok;
-    } catch (e) {
+    } catch {
       return false;
     }
   },
@@ -266,30 +421,49 @@ const CloudStorage = {
   // Load purchased status for a receiver
   async loadPurchased(receiverId) {
     try {
-      const res = await fetch(`${this.dbUrl}/exchange/purchased/${receiverId}.json`);
-      return (await res.json()) || false;
-    } catch (e) {
-      return false;
+      if (!this._ensureOnline()) throw new Error('Offline');
+      const res = await fetch(`${this.dbUrl}/exchange/purchased/${receiverId}.json`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const val = Boolean(await res.json());
+      const snaps = this._readSnapshots();
+      if (snaps.state) {
+        snaps.state.purchased = snaps.state.purchased || {};
+        snaps.state.purchased[receiverId] = val;
+        this._writeSnapshot('state', snaps.state);
+      }
+      return val;
+    } catch {
+      return Boolean(this._readSnapshots().state?.purchased?.[receiverId]);
     }
   },
 
   // Load all extra requests (admin)
   async loadExtraRequests() {
     try {
-      const res = await fetch(`${this.dbUrl}/exchange/extraRequests.json`);
+      if (!this._ensureOnline()) throw new Error('Offline');
+      const res = await fetch(`${this.dbUrl}/exchange/extraRequests.json`, { cache: 'no-store' });
       return (await res.json()) || {};
-    } catch (e) {
-      return {};
+    } catch {
+      return this._readSnapshots().state?.extraRequests || {};
     }
   },
 
   // Load extra allowed for a member
   async loadExtraAllowed(memberId) {
     try {
-      const res = await fetch(`${this.dbUrl}/exchange/extraAllowed/${memberId}.json`);
-      return (await res.json()) || 0;
-    } catch (e) {
-      return 0;
+      if (!this._ensureOnline()) throw new Error('Offline');
+      const res = await fetch(`${this.dbUrl}/exchange/extraAllowed/${memberId}.json`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const val = Number(await res.json()) || 0;
+      const snaps = this._readSnapshots();
+      if (snaps.state) {
+        snaps.state.extraAllowed = snaps.state.extraAllowed || {};
+        snaps.state.extraAllowed[memberId] = val;
+        this._writeSnapshot('state', snaps.state);
+      }
+      return val;
+    } catch {
+      return Number(this._readSnapshots().state?.extraAllowed?.[memberId]) || 0;
     }
   }
 };

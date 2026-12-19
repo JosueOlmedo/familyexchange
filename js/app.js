@@ -1,23 +1,48 @@
-// ==================== STATE ====================
-const SESSION_KEY = 'intercambioSession';
-let state = { config: {}, families: [], wishlists: {}, sorteoResult: null, sorteoDate: null };
-let session = loadSession();
+// ==================== ADMIN PANEL CONTROLLER (Cozy Winter + PWA) ====================
 
-function loadSession() {
-  try { return JSON.parse(localStorage.getItem(SESSION_KEY)) || null; } catch { return null; }
-}
-function saveSession(data) { session = data; localStorage.setItem(SESSION_KEY, JSON.stringify(data)); }
+const ADMIN_PIN_SESSION_KEY = 'intercambio_admin_pin_ok_v3';
 
-// ==================== INIT ====================
+let state = {
+  config: {},
+  families: [],
+  wishlists: {},
+  sorteoResult: null,
+  sorteoDate: null,
+  emailsSent: false
+};
+
+let activeAdminSection = 'config';
+let arePairsRevealed = false;
+let editingAdminGiftIdx = -1;
+let refreshTimer = null;
+let eventsBound = false;
+
+// ==================== INITIALIZATION ====================
 document.addEventListener('DOMContentLoaded', async () => {
   initTheme();
   initLang();
   createSnowflakes();
-  // Load state from Firebase
+  bindEvents();
+
   const data = await CloudStorage.load();
-  if (data) state = { config: data.config || {}, families: data.families || [], wishlists: data.wishlists || {}, sorteoResult: data.sorteoResult || null, sorteoDate: data.sorteoDate || null };
-  // Admin: always require PIN if configured, skip registration
-  if (state.config.adminPin) {
+  if (data) {
+    state = {
+      config: data.config || {},
+      families: data.families || [],
+      wishlists: data.wishlists || {},
+      sorteoResult: data.sorteoResult || null,
+      sorteoDate: data.sorteoDate || null,
+      emailsSent: false
+    };
+  }
+
+  const eventLabel = state.config.eventName || i18n.t('auth_welcome_tag');
+  document.getElementById('pinEventBadge').textContent = eventLabel;
+
+  const pinConfigured = Boolean(state.config.adminPin && String(state.config.adminPin).trim());
+  const unlockedInSession = sessionStorage.getItem(ADMIN_PIN_SESSION_KEY) === '1';
+
+  if (pinConfigured && !unlockedInSession) {
     showPinScreen();
   } else {
     showApp();
@@ -25,137 +50,229 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 function showApp() {
-  document.getElementById('registerOverlay').classList.add('hidden');
   document.getElementById('pinOverlay').classList.add('hidden');
   document.getElementById('mainHeader').classList.remove('hidden');
+  document.getElementById('mainNav').classList.remove('hidden');
   document.getElementById('mainContent').classList.remove('hidden');
-  document.getElementById('userName').textContent = 'Admin';
-  const av = document.getElementById('userAvatar');
-  av.textContent = '\u{1F385}'; av.style.display = 'flex';
-  initNavigation(); loadConfigUI(); renderFamilies(); populateWishlistSelect(); renderMemberUrls(); checkSorteoReady(); bindEvents();
-  // Auto-refresh from Firebase every 30s
-  setInterval(async () => {
+
+  updateHeaderSubtitle();
+  loadConfigUI();
+  renderFamilies();
+  loadExtraRequests();
+  populateWishlistSelect();
+  renderAllWishlists();
+  renderMemberUrls();
+  checkSorteoReady();
+  i18n.applyToDom();
+
+  if (refreshTimer) clearInterval(refreshTimer);
+  refreshTimer = setInterval(async () => {
+    if (!navigator.onLine) return;
     const el = document.activeElement;
     if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+    if (!document.getElementById('adminGiftSheet').classList.contains('hidden')) return;
+
     const data = await CloudStorage.load();
-    if (!data) return;
-    state.families = data.families || []; state.wishlists = data.wishlists || {};
-    state.sorteoResult = data.sorteoResult || null; state.sorteoDate = data.sorteoDate || null;
-    renderFamilies(); populateWishlistSelect(); checkSorteoReady();
+    if (!data || data._offline) return;
+    state.families = data.families || [];
+    state.wishlists = data.wishlists || {};
+    state.sorteoResult = data.sorteoResult || null;
+    state.sorteoDate = data.sorteoDate || null;
+
+    renderFamilies();
+    loadExtraRequests();
+    renderAllWishlists();
+    renderMemberUrls();
+    checkSorteoReady();
   }, 30000);
 }
 
+function updateHeaderSubtitle() {
+  document.getElementById('headerEventSub').textContent =
+    state.config.eventName || i18n.t('auth_welcome_tag');
+}
+
 function bindEvents() {
+  if (eventsBound) return;
+  eventsBound = true;
+
+  // PIN form & controls
+  document.getElementById('pinForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    checkPin();
+  });
+  document.getElementById('pinLangBtn').addEventListener('click', toggleLang);
+  document.getElementById('pinThemeBtn').addEventListener('click', toggleTheme);
+
+  // Header controls
+  document.getElementById('themeToggle').addEventListener('click', toggleTheme);
+  document.getElementById('langToggle').addEventListener('click', toggleLang);
+  document.getElementById('logoutAdmin').addEventListener('click', logoutAdmin);
+
+  // Navigation
+  document.querySelectorAll('#mainNav .nav-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchAdminSection(btn.dataset.section));
+  });
+
+  // Config
   document.getElementById('saveConfig').addEventListener('click', saveConfig);
-  document.getElementById('addFamily').addEventListener('click', addFamily);
+
+  // Families
+  document.getElementById('addFamilyForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    addFamily();
+  });
+
+  // Wishlists + Admin Bottom Sheet
   document.getElementById('wishlistPerson').addEventListener('change', onPersonSelect);
-  document.getElementById('addWishItem').addEventListener('click', addWishItem);
-  document.getElementById('saveWishlist').addEventListener('click', saveWishlist);
+  document.getElementById('addWishItem').addEventListener('click', () => openAdminGiftSheet(-1));
+  document.getElementById('closeAdminGiftSheet').addEventListener('click', closeAdminGiftSheet);
+  document.getElementById('cancelAdminGiftSheet').addEventListener('click', closeAdminGiftSheet);
+  document.getElementById('adminGiftSheet').addEventListener('click', (e) => {
+    if (e.target.id === 'adminGiftSheet') closeAdminGiftSheet();
+  });
+  document.getElementById('adminGiftForm').addEventListener('submit', handleSaveAdminGift);
+
+  // Sorteo & Modal
   document.getElementById('startSorteo').addEventListener('click', startSorteo);
+  document.getElementById('testEmail').addEventListener('click', sendTestEmails);
   document.getElementById('modalSendEmail').addEventListener('click', sendEmails);
   document.getElementById('modalClose').addEventListener('click', () => toggleModal(false));
-  
-  
+
+  // Export
   document.getElementById('exportParticipants').addEventListener('click', () => exportExcel('participants'));
   document.getElementById('exportWishlists').addEventListener('click', () => exportExcel('wishlists'));
   document.getElementById('exportSorteo').addEventListener('click', () => exportExcel('sorteo'));
   document.getElementById('exportAll').addEventListener('click', () => exportExcel('all'));
-  document.getElementById('themeToggle').addEventListener('click', toggleTheme);
-  document.getElementById('logoutAdmin').addEventListener('click', logoutAdmin);
-  document.getElementById('testEmail').addEventListener('click', sendTestEmails);
-  document.getElementById('langToggle').addEventListener('click', toggleLang);
 }
 
-// ==================== PIN ====================
-function showPinScreen() {
-  document.getElementById('registerOverlay').classList.add('hidden');
-  document.getElementById('pinOverlay').classList.remove('hidden');
-  document.getElementById('pinTitle').textContent = i18n.t('admin_pin_title');
-  document.getElementById('pinSubtitle').textContent = i18n.t('admin_pin_subtitle');
-  document.getElementById('pinInput').placeholder = i18n.t('admin_pin_placeholder');
-  document.getElementById('pinEnter').textContent = 'OK';
-  document.getElementById('pinEnter').addEventListener('click', checkPin);
-  document.getElementById('pinInput').addEventListener('keydown', e => { if (e.key === 'Enter') checkPin(); });
-  document.getElementById('pinInput').focus();
-}
-function checkPin() {
-  if (document.getElementById('pinInput').value === state.config.adminPin) { document.getElementById('pinOverlay').classList.add('hidden'); showApp(); }
-  else { toast(i18n.t('admin_pin_wrong'), 'error'); document.getElementById('pinInput').value = ''; document.getElementById('pinInput').focus(); }
-}
+function switchAdminSection(sectionId) {
+  if (activeAdminSection === 'sorteo' && sectionId !== 'sorteo') {
+    // Auto-hide pairs again when leaving Draw tab to prevent accidental spoilers
+    arePairsRevealed = false;
+  }
+  activeAdminSection = sectionId;
 
-// ==================== REGISTRATION ====================
-const AVATARS = ['🎅','🤶','🧑🎄','⛄','🦌','🎄','🐧','🎁','⭐','🔔','❄️','🍪'];
-let selectedAvatar = null;
-
-function showRegistration() {
-  document.getElementById('pinOverlay').classList.add('hidden');
-  document.getElementById('registerOverlay').classList.remove('hidden');
-  updateRegistrationText(); buildAvatarPicker();
-  document.getElementById('regEnter').addEventListener('click', handleRegister);
-  document.getElementById('regLangToggle').addEventListener('click', () => { toggleLang(); updateRegistrationText(); });
-  document.getElementById('regName').addEventListener('keydown', e => { if (e.key === 'Enter') handleRegister(); });
-}
-function updateRegistrationText() {
-  document.getElementById('regTitle').textContent = i18n.t('reg_title');
-  document.getElementById('regEventName').textContent = state.config.eventName || 'Intercambio Navidad 2026';
-  document.getElementById('regSubtitle').textContent = i18n.t('reg_subtitle');
-  document.getElementById('regName').placeholder = i18n.t('reg_name_placeholder');
-  document.getElementById('regAvatarLabel').textContent = i18n.t('reg_pick_avatar');
-  document.getElementById('regEnter').textContent = i18n.t('reg_enter');
-}
-function buildAvatarPicker() {
-  const c = document.getElementById('avatarPicker'); c.innerHTML = '';
-  AVATARS.forEach(emoji => {
-    const d = document.createElement('div'); d.className = 'avatar-option';
-    d.style.cssText = 'display:flex;align-items:center;justify-content:center;font-size:2rem;'; d.textContent = emoji;
-    d.addEventListener('click', () => { c.querySelectorAll('.avatar-option').forEach(e => e.classList.remove('selected')); d.classList.add('selected'); selectedAvatar = emoji; });
-    c.appendChild(d);
+  document.querySelectorAll('#mainNav .nav-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.section === sectionId);
   });
-  c.children[0]?.click();
-}
-function handleRegister() {
-  const name = document.getElementById('regName').value.trim();
-  if (!name) { toast(i18n.t('reg_name_required'), 'error'); return; }
-  saveSession({ name, avatar: selectedAvatar || '🎅' }); showApp();
-}
+  document.querySelectorAll('#mainContent .section').forEach((s) => {
+    s.classList.toggle('active', s.id === sectionId);
+  });
 
-// ==================== THEME ====================
-function initTheme() { const t = localStorage.getItem('intercambio_theme') || 'dark'; document.documentElement.setAttribute('data-theme', t); updateThemeIcon(t); }
-function toggleTheme() { const n = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'; document.documentElement.setAttribute('data-theme', n); localStorage.setItem('intercambio_theme', n); updateThemeIcon(n); }
-function updateThemeIcon(t) { const b = document.getElementById('themeToggle'); if (b) b.innerHTML = t === 'dark' ? '<i class="fas fa-sun"></i>' : '<i class="fas fa-moon"></i>'; const r = document.getElementById('regThemeToggle'); if (r) r.innerHTML = t === 'dark' ? '<i class="fas fa-sun"></i>' : '<i class="fas fa-moon"></i>'; }
-
-// ==================== LANGUAGE ====================
-function initLang() { i18n.setLang(localStorage.getItem('intercambio_lang') || 'es'); updateLangButton(); }
-function toggleLang() { i18n.setLang(i18n.current === 'es' ? 'en' : 'es'); updateLangButton(); applyTranslations(); }
-function updateLangButton() { const b = document.getElementById('langToggle'); if (b) b.textContent = i18n.current.toUpperCase(); const r = document.getElementById('regLangToggle'); if (r) r.textContent = i18n.current === 'es' ? 'ES / EN' : 'EN / ES'; }
-function applyTranslations() {
-  document.querySelectorAll('[data-i18n]').forEach(e => e.textContent = i18n.t(e.getAttribute('data-i18n')));
-  document.querySelectorAll('[data-i18n-html]').forEach(e => e.innerHTML = i18n.t(e.getAttribute('data-i18n-html')));
-  document.querySelectorAll('[data-i18n-placeholder]').forEach(e => e.placeholder = i18n.t(e.getAttribute('data-i18n-placeholder')));
+  if (sectionId === 'families') {
+    renderFamilies();
+    loadExtraRequests();
+  } else if (sectionId === 'wishlists') {
+    const prevSelected = document.getElementById('wishlistPerson').value;
+    populateWishlistSelect(prevSelected);
+    renderAllWishlists();
+    renderMemberUrls();
+  } else if (sectionId === 'sorteo') {
+    checkSorteoReady();
+  }
 }
 
-// ==================== NAVIGATION ====================
-function initNavigation() {
-  document.querySelectorAll('.nav-btn').forEach(btn => btn.addEventListener('click', () => {
-    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
-    btn.classList.add('active'); document.getElementById(btn.dataset.section).classList.add('active');
-    if (btn.dataset.section === 'wishlists') { populateWishlistSelect(); renderAllWishlists(); renderMemberUrls(); }
-      if (btn.dataset.section === 'families') { loadExtraRequests(); }
-    if (btn.dataset.section === 'sorteo') checkSorteoReady();
-  }));
-  applyTranslations();
+// ==================== PIN & SESSION ====================
+function showPinScreen() {
+  document.getElementById('pinOverlay').classList.remove('hidden');
+  i18n.applyToDom();
+  setTimeout(() => document.getElementById('pinInput').focus(), 60);
+}
+
+function checkPin() {
+  const entered = document.getElementById('pinInput').value;
+  if (entered === String(state.config.adminPin)) {
+    sessionStorage.setItem(ADMIN_PIN_SESSION_KEY, '1');
+    document.getElementById('pinInput').value = '';
+    showApp();
+  } else {
+    toast(i18n.t('admin_pin_wrong'), 'error');
+    document.getElementById('pinInput').value = '';
+    document.getElementById('pinInput').focus();
+  }
+}
+
+function logoutAdmin() {
+  sessionStorage.removeItem(ADMIN_PIN_SESSION_KEY);
+  location.reload();
+}
+
+// ==================== THEME & LANGUAGE ====================
+function initTheme() {
+  const t = localStorage.getItem('intercambio_theme') || 'dark';
+  document.documentElement.setAttribute('data-theme', t);
+  updateThemeIcons(t);
+  if (typeof PWA !== 'undefined') PWA.syncThemeColor(t);
+}
+
+function toggleTheme() {
+  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  localStorage.setItem('intercambio_theme', next);
+  updateThemeIcons(next);
+  if (typeof PWA !== 'undefined') PWA.syncThemeColor(next);
+}
+
+function updateThemeIcons(theme) {
+  const html = theme === 'dark' ? '<i class="fas fa-sun"></i>' : '<i class="fas fa-moon"></i>';
+  ['themeToggle', 'pinThemeBtn'].forEach((id) => {
+    const btn = document.getElementById(id);
+    if (btn) btn.innerHTML = html;
+  });
+}
+
+function initLang() {
+  i18n.setLang(localStorage.getItem('intercambio_lang') || 'es');
+  updateLangButtons();
+  i18n.applyToDom();
+}
+
+function toggleLang() {
+  i18n.setLang(i18n.current === 'es' ? 'en' : 'es');
+  updateLangButtons();
+  i18n.applyToDom();
+  if (typeof PWA !== 'undefined') PWA.refreshTranslations();
+
+  if (!document.getElementById('mainContent').classList.contains('hidden')) {
+    const prevSelected = document.getElementById('wishlistPerson').value;
+    renderFamilies();
+    loadExtraRequests();
+    populateWishlistSelect(prevSelected);
+    renderAllWishlists();
+    renderMemberUrls();
+    checkSorteoReady();
+  }
+}
+
+function updateLangButtons() {
+  const label = i18n.current.toUpperCase();
+  ['langToggle', 'pinLangBtn'].forEach((id) => {
+    const btn = document.getElementById(id);
+    if (btn) btn.textContent = label;
+  });
 }
 
 // ==================== SNOWFLAKES ====================
 function createSnowflakes() {
-  const c = document.getElementById('snowflakes'), f = ['❄','❅','❆','✦'];
-  for (let i = 0; i < 30; i++) { const e = document.createElement('div'); e.className = 'snowflake'; e.textContent = f[Math.floor(Math.random()*4)]; e.style.left = Math.random()*100+'%'; e.style.fontSize = (Math.random()*1.2+0.5)+'rem'; e.style.animationDuration = (Math.random()*5+5)+'s'; e.style.animationDelay = (Math.random()*8)+'s'; e.style.opacity = Math.random()*0.6+0.2; c.appendChild(e); }
+  const c = document.getElementById('snowflakes');
+  if (!c) return;
+  const glyphs = ['❄', '❅', '✦', '·'];
+  for (let i = 0; i < 16; i++) {
+    const e = document.createElement('div');
+    e.className = 'snowflake';
+    e.textContent = glyphs[i % glyphs.length];
+    e.style.left = `${Math.random() * 100}%`;
+    e.style.fontSize = `${(Math.random() * 0.75 + 0.55).toFixed(2)}rem`;
+    e.style.animationDuration = `${(Math.random() * 8 + 9).toFixed(1)}s`;
+    e.style.animationDelay = `${(Math.random() * 10).toFixed(1)}s`;
+    c.appendChild(e);
+  }
 }
 
 // ==================== CONFIG ====================
 function loadConfigUI() {
-  const c = state.config;
+  const c = state.config || {};
   document.getElementById('maxGifts').value = c.maxGifts || 5;
   document.getElementById('eventName').value = c.eventName || '';
   document.getElementById('budget').value = c.budget || '';
@@ -165,266 +282,1052 @@ function loadConfigUI() {
   document.getElementById('emailjsServiceId').value = c.emailjsServiceId || '';
   document.getElementById('emailjsTemplateId').value = c.emailjsTemplateId || '';
 }
+
 async function saveConfig() {
-  state.config = { maxGifts: parseInt(document.getElementById('maxGifts').value) || 5, eventName: document.getElementById('eventName').value || 'Intercambio Navidad 2026', budget: document.getElementById('budget').value, adminPin: document.getElementById('adminPin').value.trim(), senderEmail: document.getElementById('senderEmail').value, emailjsPublicKey: document.getElementById('emailjsPublicKey').value, emailjsServiceId: document.getElementById('emailjsServiceId').value, emailjsTemplateId: document.getElementById('emailjsTemplateId').value };
-  await CloudStorage.saveConfig(state.config);
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const nextConfig = {
+    maxGifts: parseInt(document.getElementById('maxGifts').value, 10) || 5,
+    eventName: document.getElementById('eventName').value.trim() || 'Intercambio Navidad 2026',
+    budget: document.getElementById('budget').value.trim(),
+    adminPin: document.getElementById('adminPin').value.trim(),
+    senderEmail: document.getElementById('senderEmail').value.trim(),
+    emailjsPublicKey: document.getElementById('emailjsPublicKey').value.trim(),
+    emailjsServiceId: document.getElementById('emailjsServiceId').value.trim(),
+    emailjsTemplateId: document.getElementById('emailjsTemplateId').value.trim()
+  };
+
+  const ok = await CloudStorage.saveConfig(nextConfig);
+  if (!ok) return toast(i18n.t('save_error'), 'error');
+
+  state.config = nextConfig;
+  if (nextConfig.adminPin) sessionStorage.setItem(ADMIN_PIN_SESSION_KEY, '1');
+  updateHeaderSubtitle();
   toast(i18n.t('config_saved'), 'success');
 }
 
-// ==================== UTILS ====================
-function uid() { return Date.now().toString(36) + Math.random().toString(36).substr(2, 5); }
-function esc(s) { const d = document.createElement('div'); d.textContent = s || ''; return d.innerHTML; }
-function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+// ==================== UTILITIES ====================
+function uid() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+function esc(s) {
+  const d = document.createElement('div');
+  d.textContent = s == null ? '' : String(s);
+  return d.innerHTML;
+}
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
 function toast(msg, type = 'info') {
-  const iconMap = {success:'success', error:'error', info:'info'};
   if (typeof Swal !== 'undefined') {
-    Swal.fire({toast:true,position:'bottom-end',icon:iconMap[type]||'info',title:msg,showConfirmButton:false,timer:3500,timerProgressBar:true,background:'var(--bg-card)',color:'var(--text-primary)'});
+    Swal.fire({
+      toast: true,
+      position: 'top',
+      icon: type === 'error' ? 'error' : type === 'success' ? 'success' : 'info',
+      title: msg,
+      showConfirmButton: false,
+      timer: 3000,
+      timerProgressBar: true,
+      background: 'var(--bg-card)',
+      color: 'var(--text-primary)'
+    });
   } else {
-    const e = document.getElementById('toast'); e.textContent = msg; e.className = 'toast ' + type; setTimeout(() => e.classList.add('hidden'), 3500);
+    const e = document.getElementById('toast');
+    if (!e) return;
+    e.textContent = msg;
+    e.className = `toast ${type}`;
+    setTimeout(() => e.classList.add('hidden'), 3000);
   }
 }
-function toggleModal(show) { document.getElementById('modalOverlay').classList.toggle('hidden', !show); }
+function toggleModal(show) {
+  document.getElementById('modalOverlay').classList.toggle('hidden', !show);
+}
 async function swalConfirm(text) {
-  if (typeof Swal === 'undefined') return confirm(text);
-  const r = await Swal.fire({title:text,icon:'question',showCancelButton:true,confirmButtonColor:'#27ae60',cancelButtonColor:'#c0392b',confirmButtonText:i18n.current==='es'?'Si':'Yes',cancelButtonText:i18n.current==='es'?'Cancelar':'Cancel',background:'var(--bg-card)',color:'var(--text-primary)'});
-  return r.isConfirmed;
+  if (typeof Swal === 'undefined') return window.confirm(text);
+  const r = await Swal.fire({
+    title: text,
+    icon: 'question',
+    showCancelButton: true,
+    confirmButtonColor: '#2d936c',
+    cancelButtonColor: '#d64045',
+    confirmButtonText: i18n.t('yes'),
+    cancelButtonText: i18n.t('cancel'),
+    background: 'var(--bg-card)',
+    color: 'var(--text-primary)'
+  });
+  return Boolean(r.isConfirmed);
 }
-function logoutAdmin() {
-  location.reload();
+function getAllMembers() {
+  return (state.families || []).flatMap((f) =>
+    (f.members || [])
+      .filter((m) => m.name?.trim())
+      .map((m) => ({ ...m, familyId: f.id, familyName: f.name }))
+  );
 }
-function getAllMembers() { return state.families.flatMap(f => f.members.filter(m => m.name?.trim()).map(m => ({ ...m, familyId: f.id, familyName: f.name }))); }
 
-// ==================== FAMILIES ====================
+// ==================== FAMILIES & MEMBERS ====================
 async function addFamily() {
-  const input = document.getElementById('familyName'), name = input.value.trim();
-  if (!name) return toast(i18n.t('families_empty'), 'error');
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const input = document.getElementById('familyName');
+  const name = input.value.trim();
+  if (!name) return toast(i18n.t('families_name_label'), 'error');
+
   state.families.push({ id: uid(), name, members: [] });
-  await CloudStorage.saveFamilies(state.families);
-  input.value = ''; renderFamilies(); toast('\u2705 ' + name, 'success');
+  const ok = await CloudStorage.saveFamilies(state.families);
+  if (!ok) {
+    state.families.pop();
+    return toast(i18n.t('save_error'), 'error');
+  }
+  input.value = '';
+  renderFamilies();
+  toast(name, 'success');
 }
+
 function renderFamilies() {
   const c = document.getElementById('familiesList');
-  if (!state.families.length) { c.innerHTML = `<div class="card" style="text-align:center;color:var(--text-secondary);"><i class="fas fa-users" style="font-size:2rem;"></i><p>${i18n.t('families_empty')}</p></div>`; return; }
-  c.innerHTML = state.families.map(f => `<div class="family-card"><h3><span><i class="fas fa-home"></i> ${esc(f.name)}</span><button class="btn btn-danger" onclick="removeFamily('${f.id}')"><i class="fas fa-trash"></i></button></h3><div id="members-${f.id}">${(f.members||[]).map(m => `<div class="member-row"><input type="text" value="${esc(m.name)}" placeholder="${i18n.t('name')}" onchange="updateMember('${f.id}','${m.id}','name',this.value)"><input type="email" value="${esc(m.email||'')}" placeholder="${i18n.t('email')}" onchange="updateMember('${f.id}','${m.id}','email',this.value)"><button class="btn btn-sm btn-gold" onclick="resetPassword('${f.id}','${m.id}')" title="Reset password"><i class="fas fa-key"></i></button><button class="btn btn-sm btn-secondary" onclick="unlockMember(\'${m.id}\')" title="Unlock list"><i class="fas fa-lock-open"></i></button><button class="btn btn-danger" onclick="removeMember('${f.id}','${m.id}')"><i class="fas fa-times"></i></button></div>`).join('')}</div><button class="btn btn-secondary" onclick="addMember('${f.id}')" style="margin-top:0.5rem;"><i class="fas fa-user-plus"></i> ${i18n.t('families_add_member')}</button></div>`).join('');
+  if (!state.families.length) {
+    c.innerHTML = `
+      <div class="card">
+        <div class="empty-state">
+          <div class="empty-state-icon"><i class="fas fa-people-roof"></i></div>
+          <p>${esc(i18n.t('families_empty'))}</p>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  c.innerHTML = state.families
+    .map(
+      (f) => `
+      <div class="family-card">
+        <div class="family-card-header">
+          <h3>
+            <i class="fas fa-house-chimney"></i>
+            <span>${esc(f.name)}</span>
+            <span class="chip" style="font-family:var(--font-sans);">${(f.members || []).length}</span>
+          </h3>
+          <button type="button" class="icon-btn btn-danger" onclick="removeFamily('${esc(f.id)}')" data-requires-online="true" title="${esc(i18n.t('delete'))}">
+            <i class="fas fa-trash"></i>
+          </button>
+        </div>
+
+        <div class="member-list" id="members-${esc(f.id)}">
+          ${(f.members || [])
+            .map(
+              (m) => `
+              <div class="member-card-row">
+                <div class="member-avatar-tag" title="${esc(m.password ? i18n.t('member_has_pw') : i18n.t('member_no_pw'))}">
+                  ${esc(m.avatar || (m.password ? '🎅' : '👤'))}
+                </div>
+                <input
+                  type="text"
+                  value="${esc(m.name)}"
+                  placeholder="${esc(i18n.t('name'))}"
+                  onchange="updateMember('${esc(f.id)}','${esc(m.id)}','name',this.value)"
+                  data-requires-online="true"
+                >
+                <input
+                  type="email"
+                  value="${esc(m.email || '')}"
+                  placeholder="${esc(i18n.t('email'))}"
+                  onchange="updateMember('${esc(f.id)}','${esc(m.id)}','email',this.value)"
+                  data-requires-online="true"
+                >
+                <div class="member-actions">
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    onclick="resetPassword('${esc(f.id)}','${esc(m.id)}')"
+                    title="${esc(i18n.t('member_reset_pw_title'))}"
+                    data-requires-online="true"
+                    style="${m.password ? 'color:var(--accent-gold);' : 'opacity:0.45;'}"
+                  >
+                    <i class="fas fa-key"></i>
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    onclick="unlockMember('${esc(m.id)}','${esc(m.name)}')"
+                    title="${esc(i18n.t('member_unlock_title'))}"
+                    data-requires-online="true"
+                  >
+                    <i class="fas fa-lock-open"></i>
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-btn btn-danger"
+                    onclick="removeMember('${esc(f.id)}','${esc(m.id)}')"
+                    title="${esc(i18n.t('delete'))}"
+                    data-requires-online="true"
+                  >
+                    <i class="fas fa-xmark"></i>
+                  </button>
+                </div>
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+
+        <button type="button" class="btn btn-secondary btn-sm" onclick="addMember('${esc(f.id)}')" data-requires-online="true">
+          <i class="fas fa-user-plus"></i>
+          <span>${esc(i18n.t('families_add_member'))}</span>
+        </button>
+      </div>
+    `
+    )
+    .join('');
 }
+
 async function addMember(fid) {
-  const f = state.families.find(x => x.id === fid); if (!f) return;
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const f = state.families.find((x) => x.id === fid);
+  if (!f) return;
   if (!f.members) f.members = [];
   f.members.push({ id: uid(), name: '', email: '' });
-  await CloudStorage.saveFamilies(state.families); renderFamilies();
-  setTimeout(() => { const i = document.querySelectorAll(`#members-${fid} .member-row:last-child input`); if (i[0]) i[0].focus(); }, 50);
+  await CloudStorage.saveFamilies(state.families);
+  renderFamilies();
+  setTimeout(() => {
+    const inputs = document.querySelectorAll(`#members-${fid} .member-card-row:last-child input`);
+    if (inputs[0]) inputs[0].focus();
+  }, 50);
 }
+
 async function updateMember(fid, mid, field, value) {
-  const f = state.families.find(x => x.id === fid), m = f?.members?.find(x => x.id === mid); if (!m) return;
-  if (field === 'name' && value.trim() && f.members.find(x => x.id !== mid && x.name?.trim().toLowerCase() === value.trim().toLowerCase())) { toast(i18n.t('member_duplicate_name').replace('{name}', value), 'error'); renderFamilies(); return; }
-  m[field] = value; await CloudStorage.saveFamilies(state.families); toast('\u2705', 'success');
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const f = state.families.find((x) => x.id === fid);
+  const m = f?.members?.find((x) => x.id === mid);
+  if (!m) return;
+
+  if (
+    field === 'name' &&
+    value.trim() &&
+    f.members.find((x) => x.id !== mid && x.name?.trim().toLowerCase() === value.trim().toLowerCase())
+  ) {
+    toast(i18n.t('member_duplicate_name', { name: value }), 'error');
+    renderFamilies();
+    return;
+  }
+
+  m[field] = value.trim();
+  const ok = await CloudStorage.saveFamilies(state.families);
+  if (ok) toast(i18n.t('saved'), 'success');
 }
+
 async function removeMember(fid, mid) {
-  const f = state.families.find(x => x.id === fid); if (!f) return;
-  f.members = (f.members||[]).filter(m => m.id !== mid); delete state.wishlists[mid];
-  await CloudStorage.saveFamilies(state.families); renderFamilies();
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const f = state.families.find((x) => x.id === fid);
+  const m = f?.members?.find((x) => x.id === mid);
+  if (!f || !m) return;
+
+  if (m.name?.trim()) {
+    const okConfirm = await swalConfirm(i18n.t('member_confirm_delete', { name: m.name }));
+    if (!okConfirm) return;
+  }
+
+  f.members = (f.members || []).filter((x) => x.id !== mid);
+  delete state.wishlists[mid];
+  await CloudStorage.saveFamilies(state.families);
+  renderFamilies();
 }
+
 async function removeFamily(fid) {
-  const f = state.families.find(x => x.id === fid); if (!f || !confirm(i18n.t('families_confirm_delete').replace('{name}', f.name))) return;
-  (f.members||[]).forEach(m => delete state.wishlists[m.id]);
-  state.families = state.families.filter(x => x.id !== fid);
-  await CloudStorage.saveFamilies(state.families); renderFamilies();
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const f = state.families.find((x) => x.id === fid);
+  if (!f) return;
+  const okConfirm = await swalConfirm(i18n.t('families_confirm_delete', { name: f.name }));
+  if (!okConfirm) return;
+
+  (f.members || []).forEach((m) => delete state.wishlists[m.id]);
+  state.families = state.families.filter((x) => x.id !== fid);
+  await CloudStorage.saveFamilies(state.families);
+  renderFamilies();
 }
+
 async function resetPassword(fid, mid) {
-  const f = state.families.find(x => x.id === fid), m = f?.members?.find(x => x.id === mid);
-  if (!m || !confirm(`Reset password for ${m.name}?`)) return;
-  delete m.password; await CloudStorage.saveFamilies(state.families); toast('\ud83d\udd11 ' + m.name, 'success');
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const f = state.families.find((x) => x.id === fid);
+  const m = f?.members?.find((x) => x.id === mid);
+  if (!m) return;
+  if (!(await swalConfirm(i18n.t('member_reset_pw_confirm', { name: m.name || '?' })))) return;
+
+  delete m.password;
+  await CloudStorage.saveFamilies(state.families);
+  renderFamilies();
+  toast(i18n.t('member_pw_reset_ok', { name: m.name || '' }), 'success');
 }
 
-// ==================== UNLOCK MEMBER ====================
-async function unlockMember(mid) {
-  if (!await swalConfirm('Unlock this member list?')) return;
+async function unlockMember(mid, memberName) {
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  if (!(await swalConfirm(i18n.t('member_unlock_confirm', { name: memberName || '?' })))) return;
   await CloudStorage.setPurchased(mid, null);
-  toast('Unlocked', 'success');
+  toast(i18n.t('member_unlocked_ok'), 'success');
 }
 
-// ==================== EXTRA REQUESTS ====================
+// ==================== EXTRA GIFT REQUESTS ====================
 async function loadExtraRequests() {
   const requests = await CloudStorage.loadExtraRequests();
   const card = document.getElementById('extraRequestsCard');
   const container = document.getElementById('extraRequestsList');
-  const keys = Object.keys(requests || {});
-  if (!keys.length) { card.classList.add('hidden'); return; }
-  card.classList.remove('hidden');
+  const badge = document.getElementById('familiesReqBadge');
+
   const members = getAllMembers();
-  const map = Object.fromEntries(members.map(m => [m.id, m]));
-  container.innerHTML = keys.map(id => {
-    const m = map[id];
-    if (!m) return '';
-    return '<div style="display:flex;align-items:center;gap:0.5rem;padding:0.6rem;margin-bottom:0.5rem;background:var(--bg-card-alt);border-radius:8px;border-left:3px solid var(--gold);"><span style="flex:1;"><strong>' + esc(m.name) + '</strong> (' + esc(m.familyName) + ') requests an extra gift slot</span><button class="btn btn-sm btn-primary" onclick="approveExtraRequest(\x27' + id + '\x27)"><i class="fas fa-check"></i> Approve</button></div>';
-  }).join('');
+  const map = Object.fromEntries(members.map((m) => [m.id, m]));
+  const validIds = Object.keys(requests || {}).filter((id) => requests[id] && map[id]);
+
+  if (badge) {
+    badge.textContent = String(validIds.length);
+    badge.classList.toggle('hidden', validIds.length === 0);
+  }
+
+  if (!validIds.length) {
+    card.classList.add('hidden');
+    return;
+  }
+
+  card.classList.remove('hidden');
+  container.innerHTML = validIds
+    .map((id) => {
+      const m = map[id];
+      return `
+        <div class="request-row">
+          <div>
+            <strong>${esc(m.avatar || '🎅')} ${esc(m.name)}</strong>
+            <span style="color:var(--text-secondary);font-size:0.85rem;">(${esc(m.familyName)}) ${esc(i18n.t('extra_request_item'))}</span>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" onclick="approveExtraRequest('${esc(id)}')" data-requires-online="true">
+            <i class="fas fa-check"></i>
+            <span>${esc(i18n.t('approve_btn'))}</span>
+          </button>
+        </div>
+      `;
+    })
+    .join('');
 }
-async function approveExtraRequest(memberId) {
-  const current = await CloudStorage.loadExtraAllowed(memberId);
-  await CloudStorage.approveExtra(memberId, (current || 0) + 1);
-  toast('Approved +1 gift slot', 'success');
+
+async function approveExtraRequest(mid) {
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const current = await CloudStorage.loadExtraAllowed(mid);
+  await CloudStorage.approveExtra(mid, (current || 0) + 1);
+  toast(i18n.t('approved_extra_toast'), 'success');
   loadExtraRequests();
 }
 
-// ==================== WISHLISTS ====================
-function populateWishlistSelect() {
+// ==================== WISHLISTS (WITH ADMIN BOTTOM SHEET) ====================
+function populateWishlistSelect(preserveId = '') {
   const s = document.getElementById('wishlistPerson');
-  s.innerHTML = `<option value="">${i18n.t('wishlists_select')}</option>` + state.families.map(f => { const o = (f.members||[]).filter(m => m.name?.trim()).map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join(''); return o ? `<optgroup label="${esc(f.name)}">${o}</optgroup>` : ''; }).join('');
-  document.getElementById('wishlistForm').classList.add('hidden');
+  s.innerHTML =
+    `<option value="">${esc(i18n.t('wishlists_select'))}</option>` +
+    state.families
+      .map((f) => {
+        const opts = (f.members || [])
+          .filter((m) => m.name?.trim())
+          .map((m) => `<option value="${esc(m.id)}">${esc(m.avatar || '🎅')} ${esc(m.name)}</option>`)
+          .join('');
+        return opts ? `<optgroup label="${esc(f.name)}">${opts}</optgroup>` : '';
+      })
+      .join('');
+
+  if (preserveId && Array.from(s.options).some((o) => o.value === preserveId)) {
+    s.value = preserveId;
+    onPersonSelect();
+  } else {
+    document.getElementById('wishlistForm').classList.add('hidden');
+    document.getElementById('addWishItem').classList.add('hidden');
+  }
 }
+
 function onPersonSelect() {
   const id = document.getElementById('wishlistPerson').value;
-  if (!id) { document.getElementById('wishlistForm').classList.add('hidden'); return; }
-  document.getElementById('wishlistForm').classList.remove('hidden'); renderWishlistItems(id);
+  if (!id) {
+    document.getElementById('wishlistForm').classList.add('hidden');
+    document.getElementById('addWishItem').classList.add('hidden');
+    return;
+  }
+  document.getElementById('wishlistForm').classList.remove('hidden');
+  renderWishlistItems(id);
 }
+
 function renderWishlistItems(mid) {
-  const items = state.wishlists[mid] || [], c = document.getElementById('wishlistItems'), max = state.config.maxGifts || 5;
+  const items = state.wishlists[mid] || [];
+  const c = document.getElementById('wishlistItems');
+  const max = state.config.maxGifts || 5;
+
   document.getElementById('addWishItem').classList.toggle('hidden', items.length >= max);
-  if (!items.length) { c.innerHTML = `<p style="color:var(--text-secondary);text-align:center;padding:1rem;">${i18n.t('wishlists_empty')}</p>`; return; }
-  c.innerHTML = items.map((item, i) => `<div class="wish-item"><h4><span>${i18n.t('wishlists_gift_n').replace('{n}',i+1)}</span><button class="btn btn-danger" onclick="removeWishItem('${mid}',${i})"><i class="fas fa-trash"></i></button></h4><div class="form-group"><label>${i18n.t('wishlists_gift_title')}</label><input type="text" value="${esc(item.title)}" onchange="updateWishItem('${mid}',${i},'title',this.value)"></div><div class="form-group"><label>${i18n.t('wishlists_gift_link')}</label><input type="url" value="${esc(item.link)}" onchange="updateWishItem('${mid}',${i},'link',this.value)" placeholder="https://...">${item.link?`<a href="${esc(item.link)}" target="_blank" style="color:var(--green);font-size:0.85rem;margin-top:4px;display:inline-block;"><i class="fas fa-external-link-alt"></i> Open</a>`:''}</div><div class="form-group"><label>${i18n.t('wishlists_gift_image')}</label><input type="url" value="${esc(item.imageUrl)}" onchange="updateWishItem('${mid}',${i},'imageUrl',this.value);this.nextElementSibling.src=this.value;" placeholder="https://..."><img class="preview-img" src="${esc(item.imageUrl)}" onerror="this.style.display='none'" onload="this.style.display='block'" style="${item.imageUrl?'':'display:none'}"></div><div class="form-group"><label>${i18n.t('wishlists_gift_desc')}</label><textarea onchange="updateWishItem('${mid}',${i},'description',this.value)">${esc(item.description)}</textarea></div><div class="form-group"><label>${i18n.t('wishlists_gift_notes')}</label><textarea onchange="updateWishItem('${mid}',${i},'notes',this.value)">${esc(item.notes)}</textarea></div></div>`).join('');
+
+  if (!items.length) {
+    c.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-icon"><i class="fas fa-box-open"></i></div>
+        <p>${esc(i18n.t('wishlists_empty'))}</p>
+      </div>
+    `;
+    return;
+  }
+
+  c.innerHTML = items
+    .map((item, idx) => {
+      const thumbHtml = item.imageUrl
+        ? `<img src="${esc(item.imageUrl)}" alt="" onerror="this.parentElement.innerHTML='<i class=\\'fas fa-gift\\'></i>'">`
+        : `<i class="fas fa-gift"></i>`;
+      return `
+        <article class="gift-card">
+          <div class="gift-thumb">${thumbHtml}</div>
+          <div class="gift-body">
+            <div class="gift-title">${esc(item.title || i18n.t('gift_n', { n: idx + 1 }))}</div>
+            ${item.description ? `<p class="gift-desc">${esc(item.description)}</p>` : ''}
+            ${item.notes ? `<p class="gift-notes">“${esc(item.notes)}”</p>` : ''}
+            ${
+              item.link
+                ? `<a href="${esc(item.link)}" target="_blank" rel="noopener" class="gift-link-pill">
+                     <i class="fas fa-arrow-up-right-from-square"></i>
+                     <span>${esc(i18n.t('view_link'))}</span>
+                   </a>`
+                : ''
+            }
+          </div>
+          <div class="gift-actions">
+            <button type="button" class="icon-btn" onclick="openAdminGiftSheet(${idx})" data-requires-online="true" title="${esc(i18n.t('edit'))}">
+              <i class="fas fa-pen"></i>
+            </button>
+            <button type="button" class="icon-btn btn-danger" onclick="removeWishItem('${esc(mid)}', ${idx})" data-requires-online="true" title="${esc(i18n.t('delete'))}">
+              <i class="fas fa-trash"></i>
+            </button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
 }
-function addWishItem() {
-  const id = document.getElementById('wishlistPerson').value; if (!id) return;
-  if (!state.wishlists[id]) state.wishlists[id] = [];
-  if (state.wishlists[id].length >= (state.config.maxGifts||5)) return toast(i18n.t('wishlists_max').replace('{n}',state.config.maxGifts), 'error');
-  state.wishlists[id].push({ title:'', link:'', imageUrl:'', description:'', notes:'' }); renderWishlistItems(id);
+
+function openAdminGiftSheet(idx = -1) {
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const mid = document.getElementById('wishlistPerson').value;
+  if (!mid) return;
+
+  editingAdminGiftIdx = idx;
+  const list = state.wishlists[mid] || [];
+  const item = idx >= 0 ? list[idx] : { title: '', description: '', link: '', imageUrl: '', notes: '' };
+
+  document.getElementById('adminGiftSheetTitle').textContent =
+    idx >= 0 ? i18n.t('gift_modal_edit') : i18n.t('gift_modal_add');
+  document.getElementById('adminGiftTitle').value = item.title || '';
+  document.getElementById('adminGiftDesc').value = item.description || '';
+  document.getElementById('adminGiftLink').value = item.link || '';
+  document.getElementById('adminGiftImage').value = item.imageUrl || '';
+  document.getElementById('adminGiftNotes').value = item.notes || '';
+
+  document.getElementById('adminGiftSheet').classList.remove('hidden');
+  setTimeout(() => document.getElementById('adminGiftTitle').focus(), 60);
 }
-function updateWishItem(mid, i, field, val) { if (state.wishlists[mid]?.[i]) state.wishlists[mid][i][field] = val; }
-function removeWishItem(mid, i) { state.wishlists[mid]?.splice(i, 1); renderWishlistItems(mid); }
-async function saveWishlist() {
-  const id = document.getElementById('wishlistPerson').value;
-  if (id && state.wishlists[id]) await CloudStorage.saveWishlist(id, state.wishlists[id]);
+
+function closeAdminGiftSheet() {
+  document.getElementById('adminGiftSheet').classList.add('hidden');
+  editingAdminGiftIdx = -1;
+}
+
+async function handleSaveAdminGift(e) {
+  e.preventDefault();
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const mid = document.getElementById('wishlistPerson').value;
+  if (!mid) return;
+
+  const title = document.getElementById('adminGiftTitle').value.trim();
+  if (!title) return toast(i18n.t('gift_title_required'), 'error');
+
+  const gift = {
+    title,
+    description: document.getElementById('adminGiftDesc').value.trim(),
+    link: document.getElementById('adminGiftLink').value.trim(),
+    imageUrl: document.getElementById('adminGiftImage').value.trim(),
+    notes: document.getElementById('adminGiftNotes').value.trim()
+  };
+
+  const list = [...(state.wishlists[mid] || [])];
+  if (editingAdminGiftIdx >= 0 && editingAdminGiftIdx < list.length) {
+    list[editingAdminGiftIdx] = gift;
+  } else {
+    list.push(gift);
+  }
+
+  const btn = document.getElementById('saveAdminGiftBtn');
+  btn.disabled = true;
+  const ok = await CloudStorage.saveWishlist(mid, list);
+  btn.disabled = false;
+
+  if (!ok) return toast(i18n.t('save_error'), 'error');
+  state.wishlists[mid] = list;
+  closeAdminGiftSheet();
+  renderWishlistItems(mid);
+  renderAllWishlists();
   toast(i18n.t('wishlists_saved'), 'success');
 }
 
-// ==================== ALL WISHLISTS OVERVIEW ====================
+async function removeWishItem(mid, idx) {
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const list = [...(state.wishlists[mid] || [])];
+  const item = list[idx];
+  if (!item) return;
+
+  if (!(await swalConfirm(i18n.t('gift_confirm_delete', { title: item.title || '#' + (idx + 1) })))) return;
+  list.splice(idx, 1);
+
+  const ok = await CloudStorage.saveWishlist(mid, list);
+  if (!ok) return toast(i18n.t('save_error'), 'error');
+  state.wishlists[mid] = list;
+  renderWishlistItems(mid);
+  renderAllWishlists();
+  toast(i18n.t('wishlists_saved'), 'success');
+}
+
+// ==================== ALL WISHLISTS OVERVIEW & PARTICIPANT URLS ====================
 function renderAllWishlists() {
-  const c = document.getElementById('allWishlistsView'), members = getAllMembers();
-  if (!members.length) { c.innerHTML = '<p style="color:var(--text-secondary);">No members yet.</p>'; return; }
-  c.innerHTML = members.map(m => {
-    const items = state.wishlists[m.id] || [];
-    const badge = items.length ? `<span style="color:var(--green);">(${items.length})</span>` : '<span style="color:var(--gold);">(0)</span>';
-    const list = items.filter(w => w.title?.trim()).map(w =>
-      `<div style="padding:4px 0;border-bottom:1px solid var(--border-color);font-size:0.9rem;">` +
-      `<strong>${esc(w.title)}</strong>` +
-      (w.description ? ` <span style="color:var(--text-secondary);">- ${esc(w.description)}</span>` : '') +
-      (w.link ? ` <a href="${esc(w.link)}" target="_blank" style="color:var(--green);"><i class="fas fa-external-link-alt"></i></a>` : '') +
-      (w.notes ? ` <em style="color:var(--text-secondary);font-size:0.8rem;">(${esc(w.notes)})</em>` : '') +
-      `</div>`
-    ).join('') || '<p style="color:var(--text-secondary);font-size:0.85rem;">No gifts yet</p>';
-    return `<div style="margin-bottom:1rem;padding:0.8rem;background:var(--bg-card-alt);border-radius:10px;border-left:4px solid ${items.length ? 'var(--green)' : 'var(--gold)'};">` +
-      `<h4 style="margin-bottom:0.5rem;">${esc(m.name)} ${badge} <span style="color:var(--text-secondary);font-size:0.8rem;">- ${esc(m.familyName)}</span></h4>` +
-      list + `</div>`;
-  }).join('');
+  const c = document.getElementById('allWishlistsView');
+  const members = getAllMembers();
+  if (!members.length) {
+    c.innerHTML = `<p style="color:var(--text-secondary);font-size:0.9rem;">${esc(i18n.t('wishlists_no_members'))}</p>`;
+    return;
+  }
+
+  c.innerHTML = members
+    .map((m) => {
+      const items = (state.wishlists[m.id] || []).filter((w) => w && w.title?.trim());
+      const hasItems = items.length > 0;
+      const listHtml = hasItems
+        ? items
+            .map(
+              (w) => `
+              <div style="padding:0.4rem 0;border-bottom:1px solid var(--border-subtle);font-size:0.86rem;display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
+                <strong>${esc(w.title)}</strong>
+                ${w.description ? `<span style="color:var(--text-secondary);">· ${esc(w.description)}</span>` : ''}
+                ${w.notes ? `<em style="color:var(--text-muted);font-size:0.8rem;">(${esc(w.notes)})</em>` : ''}
+                ${
+                  w.link
+                    ? `<a href="${esc(w.link)}" target="_blank" rel="noopener" style="margin-left:auto;font-size:0.8rem;">
+                         <i class="fas fa-arrow-up-right-from-square"></i>
+                       </a>`
+                    : ''
+                }
+              </div>
+            `
+            )
+            .join('')
+        : `<p style="color:var(--text-muted);font-size:0.83rem;">${esc(i18n.t('wishlists_no_gifts_yet'))}</p>`;
+
+      return `
+        <div style="margin-bottom:0.75rem;padding:0.9rem 1rem;background:var(--bg-surface-elevated);border-radius:var(--radius-md);border-left:3px solid ${hasItems ? 'var(--accent-green)' : 'var(--accent-gold)'};">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;margin-bottom:0.4rem;">
+            <strong>${esc(m.avatar || '🎅')} ${esc(m.name)} <span style="color:var(--text-secondary);font-weight:500;font-size:0.82rem;">(${esc(m.familyName)})</span></strong>
+            <span class="chip ${hasItems ? 'chip-green' : 'chip-gold'}">${items.length}</span>
+          </div>
+          ${listHtml}
+        </div>
+      `;
+    })
+    .join('');
 }
 
-// ==================== MEMBER URLs ====================
 function renderMemberUrls() {
-  const c = document.getElementById('memberUrls'), members = getAllMembers();
-  if (!members.length) { c.innerHTML = `<p style="color:var(--text-secondary);">${i18n.t('families_empty')}</p>`; return; }
-  const base = window.location.href.replace(/\/[^/]*$/, '');
-  c.innerHTML = members.map(m => { const url = `${base}/my-list.html?id=${m.id}`; return `<div class="url-row"><span class="name">${esc(m.name)}</span><input type="text" value="${url}" readonly onclick="this.select()"><button class="btn btn-sm btn-gold" onclick="copyUrl(this,'${url}')"><i class="fas fa-copy"></i> ${i18n.t('copy')}</button></div>`; }).join('');
-}
-function copyUrl(btn, url) { navigator.clipboard.writeText(url).then(() => { const o = btn.innerHTML; btn.innerHTML = `<i class="fas fa-check"></i> ${i18n.t('copied')}`; setTimeout(() => btn.innerHTML = o, 1500); }).catch(() => toast('Error','error')); }
+  const c = document.getElementById('memberUrls');
+  const members = getAllMembers();
+  const base = window.location.href.split('?')[0].split('#')[0].replace(/\/[^/]*$/, '');
+  const sharedUrl = `${base}/my-list.html`;
 
-// ==================== SORTEO STATUS ====================
+  const sharedRow = `
+    <div class="url-row" style="border-color:var(--border-strong);background:var(--accent-gold-soft);margin-bottom:0.9rem;">
+      <span class="name" style="color:var(--accent-gold);"><i class="fas fa-users"></i> ${esc(i18n.t('wishlists_base_link_label'))}</span>
+      <input type="text" value="${esc(sharedUrl)}" readonly onclick="this.select()">
+      <button type="button" class="btn btn-sm btn-gold" onclick="copyUrl(this, '${esc(sharedUrl)}')">
+        <i class="fas fa-copy"></i> <span>${esc(i18n.t('copy'))}</span>
+      </button>
+    </div>
+  `;
+
+  if (!members.length) {
+    c.innerHTML = sharedRow;
+    return;
+  }
+
+  c.innerHTML =
+    sharedRow +
+    members
+      .map((m) => {
+        const url = `${base}/my-list.html?id=${encodeURIComponent(m.id)}`;
+        return `
+          <div class="url-row">
+            <span class="name">${esc(m.avatar || '🎅')} ${esc(m.name)}</span>
+            <input type="text" value="${esc(url)}" readonly onclick="this.select()">
+            <button type="button" class="btn btn-sm btn-secondary" onclick="copyUrl(this, '${esc(url)}')">
+              <i class="fas fa-copy"></i> <span>${esc(i18n.t('copy'))}</span>
+            </button>
+          </div>
+        `;
+      })
+      .join('');
+}
+
+function copyUrl(btn, url) {
+  navigator.clipboard
+    .writeText(url)
+    .then(() => {
+      const prev = btn.innerHTML;
+      btn.innerHTML = `<i class="fas fa-check"></i> <span>${esc(i18n.t('copied'))}</span>`;
+      setTimeout(() => {
+        btn.innerHTML = prev;
+      }, 1500);
+    })
+    .catch(() => toast('Error', 'error'));
+}
+
+// ==================== SORTEO (WITH ANTI-SPOILER GUARD) ====================
 function checkSorteoReady() {
-  const members = getAllMembers(), families = state.families.filter(f => (f.members||[]).some(m => m.name?.trim()));
-  const el = document.getElementById('sorteoStatus'), btn = document.getElementById('startSorteo'), issues = [];
+  const members = getAllMembers();
+  const familiesWithMembers = state.families.filter((f) =>
+    (f.members || []).some((m) => m.name?.trim())
+  );
+
+  const el = document.getElementById('sorteoStatus');
+  const btn = document.getElementById('startSorteo');
+  const issues = [];
+
   if (members.length < 2) issues.push(i18n.t('sorteo_need_members'));
-  if (families.length < 2) issues.push(i18n.t('sorteo_need_families'));
-  const noEmail = members.filter(m => !m.email?.trim()), noList = members.filter(m => !(state.wishlists[m.id]?.length));
-  if (issues.length) { el.innerHTML = issues.map(i => `<p class="warning"><i class="fas fa-exclamation-triangle"></i> ${i}</p>`).join(''); btn.disabled = true; }
-  else { el.innerHTML = `<p class="ready"><i class="fas fa-check-circle"></i> ${i18n.t('sorteo_ready').replace('{n}',members.length).replace('{f}',families.length)}</p>`; btn.disabled = false; }
-  if (noEmail.length) el.innerHTML += `<p style="color:var(--gold);"><i class="fas fa-envelope"></i> ${noEmail.length} sin correo: ${noEmail.map(m=>m.name).join(', ')}</p>`;
-  if (noList.length) el.innerHTML += `<p style="color:var(--gold);"><i class="fas fa-list"></i> ${noList.length} sin lista: ${noList.map(m=>m.name).join(', ')}</p>`;
-  if (state.sorteoResult) showResults(state.sorteoResult);
+  if (familiesWithMembers.length < 2) issues.push(i18n.t('sorteo_need_families'));
+
+  const noEmail = members.filter((m) => !m.email?.trim());
+  const noList = members.filter((m) => !(state.wishlists[m.id]?.length));
+
+  let html = '';
+  if (issues.length) {
+    html += issues
+      .map(
+        (msg) => `
+        <div class="chip chip-red" style="width:fit-content;">
+          <i class="fas fa-triangle-exclamation"></i>
+          <span>${esc(msg)}</span>
+        </div>
+      `
+      )
+      .join('');
+    btn.disabled = true;
+  } else {
+    html += `
+      <div class="chip chip-green" style="width:fit-content;">
+        <i class="fas fa-circle-check"></i>
+        <span>${esc(i18n.t('sorteo_ready', { n: members.length, f: familiesWithMembers.length }))}</span>
+      </div>
+    `;
+    btn.disabled = false;
+  }
+
+  if (noEmail.length) {
+    html += `
+      <div class="chip chip-gold" style="width:fit-content;white-space:normal;">
+        <i class="fas fa-envelope"></i>
+        <span>${esc(i18n.t('sorteo_warn_no_email', { n: noEmail.length, names: noEmail.map((m) => m.name).join(', ') }))}</span>
+      </div>
+    `;
+  }
+  if (noList.length) {
+    html += `
+      <div class="chip chip-gold" style="width:fit-content;white-space:normal;">
+        <i class="fas fa-list"></i>
+        <span>${esc(i18n.t('sorteo_warn_no_list', { n: noList.length, names: noList.map((m) => m.name).join(', ') }))}</span>
+      </div>
+    `;
+  }
+
+  el.innerHTML = html;
+
+  if (state.sorteoResult && state.sorteoResult.length) {
+    renderSorteoResults(state.sorteoResult);
+  } else {
+    const resEl = document.getElementById('sorteoResults');
+    resEl.classList.add('hidden');
+    resEl.innerHTML = '';
+  }
 }
 
-// ==================== SORTEO ====================
-function shuffleArray(a) { for (let i=a.length-1;i>0;i--) { const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]; } }
-function performSorteo(members) {
-  const fm={}; state.families.forEach(f=>(f.members||[]).forEach(m=>{fm[m.id]=f.id;}));
-  for (let t=0;t<1000;t++) { const r=[...members];shuffleArray(r);let ok=true;const res=[];
-    for (let i=0;i<members.length;i++) { if(members[i].id===r[i].id||fm[members[i].id]===fm[r[i].id]){ok=false;break;} res.push({giverId:members[i].id,receiverId:r[i].id}); }
-    if(ok)return res; } return null;
+function shuffleArray(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
 }
+
+function performSorteo(members) {
+  const fm = {};
+  state.families.forEach((f) => (f.members || []).forEach((m) => (fm[m.id] = f.id)));
+
+  for (let attempt = 0; attempt < 1500; attempt++) {
+    const receivers = [...members];
+    shuffleArray(receivers);
+    let valid = true;
+    const pairs = [];
+    for (let i = 0; i < members.length; i++) {
+      if (members[i].id === receivers[i].id || fm[members[i].id] === fm[receivers[i].id]) {
+        valid = false;
+        break;
+      }
+      pairs.push({ giverId: members[i].id, receiverId: receivers[i].id });
+    }
+    if (valid) return pairs;
+  }
+  return null;
+}
+
 async function startSorteo() {
-  const members=getAllMembers(),result=performSorteo(members);
-  if(!result){toast(i18n.t('sorteo_impossible'),'error');return;}
-  const btn=document.getElementById('startSorteo');btn.disabled=true;
-  btn.innerHTML='<i class="fas fa-spinner fa-spin"></i> Sorteando...';
-  await sleep(3000);
-  state.sorteoResult=result;state.sorteoDate=new Date().toISOString();
-  await CloudStorage.saveSorteo(result,state.sorteoDate);
-  showResults(result);btn.disabled=false;
-  btn.innerHTML='<i class="fas fa-play"></i> ' + i18n.t('sorteo_start');
-  document.getElementById('modalTitle').textContent=i18n.t('sorteo_complete_title');
-  document.getElementById('modalMessage').textContent=i18n.t('sorteo_complete_msg').replace('{n}',result.length);
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const members = getAllMembers();
+  const result = performSorteo(members);
+  if (!result) {
+    toast(i18n.t('sorteo_impossible'), 'error');
+    return;
+  }
+
+  const btn = document.getElementById('startSorteo');
+  btn.disabled = true;
+  btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> <span>${esc(i18n.t('sorteo_running'))}</span>`;
+
+  await sleep(1800);
+
+  const nowIso = new Date().toISOString();
+  const ok = await CloudStorage.saveSorteo(result, nowIso);
+  btn.disabled = false;
+  btn.innerHTML = `<i class="fas fa-shuffle"></i> <span>${esc(i18n.t('sorteo_start'))}</span>`;
+
+  if (!ok) {
+    toast(i18n.t('save_error'), 'error');
+    return;
+  }
+
+  state.sorteoResult = result;
+  state.sorteoDate = nowIso;
+  state.emailsSent = false;
+  arePairsRevealed = false; // Keep spoiler guard closed by default!
+  renderSorteoResults(result);
+
+  document.getElementById('modalTitle').textContent = i18n.t('sorteo_complete_title');
+  document.getElementById('modalMessage').textContent = i18n.t('sorteo_complete_msg', { n: result.length });
   toggleModal(true);
 }
-function showResults(result) {
-  const members=getAllMembers(),map=Object.fromEntries(members.map(m=>[m.id,m])),c=document.getElementById('sorteoResults');c.classList.remove('hidden');
-  c.innerHTML=`<h3 style="margin-bottom:1rem;color:var(--green);"><i class="fas fa-check-circle"></i> ${i18n.t('sorteo_results')}</h3>`+result.map(r=>{const g=map[r.giverId],rv=map[r.receiverId];return(!g||!rv)?'':`<div class="result-pair"><span class="person">${esc(g.name)}</span><span class="arrow"><i class="fas fa-arrow-right"></i></span><span class="person">${esc(rv.name)}</span><span style="color:var(--text-secondary);font-size:0.8rem;margin-left:auto;">(${esc(rv.familyName)})</span></div>`;}).join('')+`<button class="btn btn-secondary" onclick="clearSorteo()" style="margin-top:1rem;"><i class="fas fa-redo"></i> ${i18n.t('sorteo_new')}</button>`;
+
+function renderSorteoResults(result) {
+  const members = getAllMembers();
+  const map = Object.fromEntries(members.map((m) => [m.id, m]));
+  const c = document.getElementById('sorteoResults');
+  c.classList.remove('hidden');
+
+  const dateText = state.sorteoDate
+    ? ` · ${new Date(state.sorteoDate).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`
+    : '';
+
+  const pairsListHtml = arePairsRevealed
+    ? `
+      <div class="pair-list">
+        ${result
+          .map((r) => {
+            const g = map[r.giverId];
+            const rv = map[r.receiverId];
+            if (!g || !rv) return '';
+            return `
+              <div class="result-pair">
+                <span class="person">${esc(g.avatar || '🎅')} ${esc(g.name)}</span>
+                <span class="arrow"><i class="fas fa-arrow-right"></i></span>
+                <span class="person">${esc(rv.avatar || '🎁')} ${esc(rv.name)}</span>
+                <span class="family-tag">${esc(rv.familyName)}</span>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `
+    : `
+      <div class="notice-banner gold" style="margin-top:0.85rem;">
+        <i class="fas fa-eye-slash"></i>
+        <div>
+          <p style="margin:0;">${esc(i18n.t('sorteo_spoiler_notice'))}</p>
+        </div>
+      </div>
+    `;
+
+  c.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:0.6rem;flex-wrap:wrap;">
+      <div>
+        <span class="chip chip-green"><i class="fas fa-check"></i> ${esc(i18n.t('sorteo_active_badge'))}${esc(dateText)}</span>
+        <p style="font-size:0.88rem;color:var(--text-secondary);margin-top:0.4rem;">
+          ${esc(i18n.t('sorteo_active_summary', { n: result.length }))}
+        </p>
+      </div>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+        <button type="button" class="btn btn-secondary btn-sm" id="toggleRevealPairsBtn">
+          <i class="fas ${arePairsRevealed ? 'fa-eye-slash' : 'fa-eye'}"></i>
+          <span>${esc(i18n.t(arePairsRevealed ? 'sorteo_hide_pairs' : 'sorteo_reveal_pairs'))}</span>
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" id="inlineSendEmailsBtn" data-requires-online="true">
+          <i class="fas fa-paper-plane"></i>
+          <span>${esc(i18n.t('sorteo_send_email'))}</span>
+        </button>
+      </div>
+    </div>
+
+    ${pairsListHtml}
+
+    <div style="margin-top:1rem;">
+      <button type="button" class="btn btn-danger btn-sm" id="clearSorteoBtn" data-requires-online="true">
+        <i class="fas fa-rotate-left"></i>
+        <span>${esc(i18n.t('sorteo_new'))}</span>
+      </button>
+    </div>
+  `;
+
+  document.getElementById('toggleRevealPairsBtn')?.addEventListener('click', () => {
+    arePairsRevealed = !arePairsRevealed;
+    renderSorteoResults(state.sorteoResult);
+  });
+  document.getElementById('inlineSendEmailsBtn')?.addEventListener('click', sendEmails);
+  document.getElementById('clearSorteoBtn')?.addEventListener('click', clearSorteo);
 }
+
 async function clearSorteo() {
-  if(!confirm(i18n.t('sorteo_confirm_clear')))return;
-  state.sorteoResult=null;state.sorteoDate=null;await CloudStorage.clearSorteo();
-  document.getElementById('sorteoResults').classList.add('hidden');document.getElementById('sorteoResults').innerHTML='';
-  document.getElementById('rouletteContainer').classList.remove('active');
-  const w=document.getElementById('rouletteWheel');w.style.transition='none';w.style.transform='rotate(0deg)';checkSorteoReady();
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  if (!(await swalConfirm(i18n.t('sorteo_confirm_clear')))) return;
+
+  const ok = await CloudStorage.clearSorteo();
+  if (!ok) return toast(i18n.t('save_error'), 'error');
+
+  state.sorteoResult = null;
+  state.sorteoDate = null;
+  arePairsRevealed = false;
+  checkSorteoReady();
 }
 
-// ==================== EMAIL ====================
-function buildEmailHtml(gn,rn,wt,en,b){return`<div style="font-family:'Segoe UI',system-ui,sans-serif;max-width:600px;margin:0 auto;border-radius:16px;overflow:hidden"><div style="background:linear-gradient(135deg,#c0392b,#922b21);padding:30px 20px;text-align:center"><div style="font-size:48px">\ud83c\udf84\ud83c\udf81\ud83c\udf84</div><h1 style="color:#fff;font-size:24px;margin:10px 0 5px">${esc(en)}</h1></div><div style="padding:30px 25px;background:#fff"><p style="font-size:16px;color:#2c3e50">${i18n.t('email_greeting')} <strong>${esc(gn)}</strong></p><p style="font-size:15px;color:#555;line-height:1.6">${i18n.t('email_intro')}</p><div style="background:linear-gradient(135deg,#27ae60,#1e8449);border-radius:12px;padding:20px;text-align:center;margin:20px 0"><div style="font-size:36px">\ud83c\udf81</div><p style="color:rgba(255,255,255,0.8);font-size:13px;margin:5px 0">${i18n.t('email_you_got')}</p><h2 style="color:#fff;font-size:26px;margin:5px 0">${esc(rn)}</h2></div><div style="background:#fef9e7;border:2px solid #f39c12;border-radius:10px;padding:12px 16px;margin:15px 0;text-align:center"><span style="font-size:14px;color:#f39c12;font-weight:700">${i18n.t('email_budget_label')}: ${esc(b)}</span></div><div style="margin-top:20px"><h3 style="color:#c0392b;font-size:16px;border-bottom:2px solid #ecf0f1;padding-bottom:8px">${i18n.t('email_wishlist_title')}</h3><pre style="font-family:'Segoe UI',system-ui,sans-serif;font-size:14px;color:#555;line-height:1.8;white-space:pre-wrap;background:#f8f9fa;border-radius:8px;padding:15px;margin-top:10px">${esc(wt)}</pre></div><p style="font-size:13px;color:#999;margin-top:25px;text-align:center">${i18n.t('email_secret')}</p></div><div style="background:#1a1a2e;padding:20px;text-align:center"><p style="color:#666;font-size:12px;margin:0">${i18n.t('email_footer')} ${esc(en)}</p></div></div>`;}
+// ==================== EMAILS ====================
+function buildEmailHtml(gn, rn, wt, en, b, portalUrl) {
+  return `<div style="font-family:'Segoe UI',system-ui,sans-serif;max-width:580px;margin:0 auto;border-radius:18px;overflow:hidden;border:1px solid #e5e7eb"><div style="background:linear-gradient(135deg,#142821,#0b1411);padding:28px 20px;text-align:center"><div style="font-size:44px">🎄🎁✨</div><h1 style="color:#f5d592;font-size:23px;margin:10px 0 4px">${esc(en)}</h1></div><div style="padding:28px 24px;background:#ffffff"><p style="font-size:16px;color:#182620">${esc(i18n.t('email_greeting'))} <strong>${esc(gn)}</strong>,</p><p style="font-size:15px;color:#4e6158;line-height:1.6">${esc(i18n.t('email_intro'))}</p><div style="background:linear-gradient(135deg,#1b5e45,#123f2e);border-radius:14px;padding:22px;text-align:center;margin:20px 0"><div style="font-size:34px">🎁</div><p style="color:rgba(255,255,255,0.82);font-size:13px;margin:5px 0">${esc(i18n.t('email_you_got'))}</p><h2 style="color:#ffffff;font-size:26px;margin:5px 0">${esc(rn)}</h2></div><div style="background:#faf7f2;border:1px solid #e6b86a;border-radius:10px;padding:12px 16px;margin:15px 0;text-align:center"><span style="font-size:14px;color:#9a6611;font-weight:700">${esc(i18n.t('email_budget_label'))}: ${esc(b)}</span></div><div style="margin-top:20px"><h3 style="color:#b52b31;font-size:16px;border-bottom:1px solid #eee;padding-bottom:8px">${esc(i18n.t('email_wishlist_title'))}</h3><pre style="font-family:'Segoe UI',system-ui,sans-serif;font-size:14px;color:#333;line-height:1.75;white-space:pre-wrap;background:#faf7f2;border-radius:10px;padding:15px;margin-top:10px">${esc(wt)}</pre></div><p style="text-align:center;margin-top:22px"><a href="${esc(portalUrl)}" style="background:#2d936c;color:#fff;padding:12px 24px;border-radius:10px;text-decoration:none;font-weight:700;display:inline-block">${esc(i18n.t('participant_portal'))}</a></p><p style="font-size:13px;color:#7b8c84;margin-top:22px;text-align:center">${esc(i18n.t('email_secret'))}</p></div><div style="background:#0b1411;padding:16px;text-align:center"><p style="color:#9fb3aa;font-size:12px;margin:0">${esc(i18n.t('email_footer'))} ${esc(en)}</p></div></div>`;
+}
+
 async function sendEmails() {
-  const{emailjsPublicKey,emailjsServiceId,emailjsTemplateId,eventName,budget}=state.config;
-  if(!emailjsPublicKey||!emailjsServiceId||!emailjsTemplateId){toast(i18n.t('sorteo_configure_email'),'error');toggleModal(false);return;}
-  if(!state.sorteoResult){toggleModal(false);return;}if(state.emailsSent){if(!confirm(i18n.current==='es'?'Los correos ya fueron enviados. Â¿Enviar de nuevo?':'Emails were already sent. Send again?')){toggleModal(false);return;}}
-  try{emailjs.init(emailjsPublicKey);}catch(e){toast('EmailJS error','error');toggleModal(false);return;}
-  const members=getAllMembers(),map=Object.fromEntries(members.map(m=>[m.id,m])),btn=document.getElementById('modalSendEmail');
-  btn.disabled=true;btn.innerHTML=`<i class="fas fa-spinner fa-spin"></i> ${i18n.t('sorteo_sending')}`;
-  let sent=0,errors=0;
-  for(const pair of state.sorteoResult){const g=map[pair.giverId],rv=map[pair.receiverId];if(!g?.email||!rv){errors++;continue;}
-    const wt=(state.wishlists[rv.id]||[]).filter(w=>w.title?.trim()).map((w,i)=>{let l=`${i+1}. ${w.title}`;if(w.description)l+=` - ${w.description}`;if(w.link)l+=` | ${w.link}`;if(w.notes)l+=` | ${w.notes}`;return l;}).join('\n')||i18n.t('email_no_wishlist');
-    try{await emailjs.send(emailjsServiceId,emailjsTemplateId,{to_email:g.email,email_subject:i18n.t('email_subject').replace('{event}',eventName),email_body:buildEmailHtml(g.name,rv.name,wt,eventName,budget||'N/A')});sent++;btn.innerHTML=`<i class="fas fa-spinner fa-spin"></i> ${sent}/${state.sorteoResult.length}...`;await sleep(2000);}catch(e){console.error(e);errors++;}}
-  btn.disabled=false;btn.innerHTML=`<i class="fas fa-envelope"></i> ${i18n.t('sorteo_send_email')}`;toggleModal(false);
-  if(!errors)state.emailsSent=true;toast(!errors?i18n.t('sorteo_sent_ok').replace('{n}',sent):i18n.t('sorteo_sent_errors').replace('{sent}',sent).replace('{errors}',errors),!errors?'success':'error');
-}
-
-// ==================== CLOUD SYNC ====================
-
-
-
-// ==================== TEST EMAIL ====================
-async function sendTestEmails() {
-  const {emailjsPublicKey,emailjsServiceId,emailjsTemplateId,eventName}=state.config;
-  if(!emailjsPublicKey||!emailjsServiceId||!emailjsTemplateId){toast(i18n.t('sorteo_configure_email'),'error');return;}
-  const members=getAllMembers().filter(m=>m.email);
-  if(!members.length){toast('No members with email','error');return;}
-  if(!await swalConfirm('Send TEST email to all '+members.length+' members with email?'))return;
-  try{emailjs.init(emailjsPublicKey);}catch(e){toast('EmailJS error','error');return;}
-  const btn=document.getElementById('testEmail');
-  btn.disabled=true;btn.innerHTML='<i class="fas fa-spinner fa-spin"></i> Sending...';
-  let sent=0,errors=0;
-  for(const m of members){
-    const body='<div style="font-family:Segoe UI,sans-serif;max-width:500px;margin:0 auto;border-radius:12px;overflow:hidden;border:1px solid #eee;"><div style="background:linear-gradient(135deg,#c0392b,#922b21);padding:20px;text-align:center;"><h2 style="color:#fff;margin:0;">'+esc(eventName)+' - TEST</h2></div><div style="padding:25px;background:#fff;"><p style="font-size:16px;color:#333;">Hola <strong>'+esc(m.name)+'</strong>,</p><p>Este es un correo de PRUEBA para verificar que te llegan las notificaciones del intercambio.</p><p style="color:#999;">Si recibes esto, todo funciona correctamente. No necesitas hacer nada.</p></div></div>';
-    try{
-      await emailjs.send(emailjsServiceId,emailjsTemplateId,{to_email:m.email,email_subject:'\u{1F384} TEST - '+eventName,email_body:body});
-      sent++;btn.innerHTML='<i class="fas fa-spinner fa-spin"></i> '+sent+'/'+members.length+'...';
-      await sleep(2000);
-    }catch(e){console.error(e);errors++;}
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const { emailjsPublicKey, emailjsServiceId, emailjsTemplateId, eventName, budget } = state.config;
+  if (!emailjsPublicKey || !emailjsServiceId || !emailjsTemplateId) {
+    toast(i18n.t('sorteo_configure_email'), 'error');
+    toggleModal(false);
+    return;
   }
-  btn.disabled=false;btn.innerHTML='<i class="fas fa-flask"></i> Test Email (send to all)';
-  toast(errors?'Sent: '+sent+' | Errors: '+errors:'All '+sent+' test emails sent!',errors?'error':'success');
+  if (!state.sorteoResult) {
+    toggleModal(false);
+    return;
+  }
+  if (state.emailsSent) {
+    if (!(await swalConfirm(i18n.t('sorteo_resend_confirm')))) {
+      toggleModal(false);
+      return;
+    }
+  }
+  if (typeof emailjs === 'undefined') {
+    toast('EmailJS not loaded', 'error');
+    return;
+  }
+
+  try {
+    emailjs.init(emailjsPublicKey);
+  } catch {
+    toast('EmailJS error', 'error');
+    toggleModal(false);
+    return;
+  }
+
+  const members = getAllMembers();
+  const map = Object.fromEntries(members.map((m) => [m.id, m]));
+  const modalBtn = document.getElementById('modalSendEmail');
+  const inlineBtn = document.getElementById('inlineSendEmailsBtn');
+
+  if (modalBtn) modalBtn.disabled = true;
+  if (inlineBtn) inlineBtn.disabled = true;
+
+  const base = window.location.href.split('?')[0].split('#')[0].replace(/\/[^/]*$/, '');
+  const portalUrl = `${base}/my-list.html`;
+
+  let sent = 0;
+  let errors = 0;
+
+  for (const pair of state.sorteoResult) {
+    const g = map[pair.giverId];
+    const rv = map[pair.receiverId];
+    if (!g?.email || !rv) {
+      errors++;
+      continue;
+    }
+    const wt =
+      (state.wishlists[rv.id] || [])
+        .filter((w) => w && w.title?.trim())
+        .map((w, i) => {
+          let line = `${i + 1}. ${w.title}`;
+          if (w.description) line += ` — ${w.description}`;
+          if (w.link) line += ` | ${w.link}`;
+          if (w.notes) line += ` (${w.notes})`;
+          return line;
+        })
+        .join('\n') || i18n.t('email_no_wishlist');
+
+    try {
+      await emailjs.send(emailjsServiceId, emailjsTemplateId, {
+        to_email: g.email,
+        email_subject: i18n.t('email_subject', { event: eventName || 'Intercambio Familiar' }),
+        email_body: buildEmailHtml(
+          g.name,
+          rv.name,
+          wt,
+          eventName || 'Intercambio Familiar',
+          budget || 'N/A',
+          portalUrl
+        )
+      });
+      sent++;
+      const progressHtml = `<i class="fas fa-spinner fa-spin"></i> ${sent}/${state.sorteoResult.length}...`;
+      if (modalBtn) modalBtn.innerHTML = progressHtml;
+      if (inlineBtn) inlineBtn.innerHTML = progressHtml;
+      await sleep(1800);
+    } catch (e) {
+      console.error(e);
+      errors++;
+    }
+  }
+
+  const restoreHtml = `<i class="fas fa-paper-plane"></i> <span>${esc(i18n.t('sorteo_send_email'))}</span>`;
+  if (modalBtn) {
+    modalBtn.disabled = false;
+    modalBtn.innerHTML = restoreHtml;
+  }
+  if (inlineBtn) {
+    inlineBtn.disabled = false;
+    inlineBtn.innerHTML = restoreHtml;
+  }
+  toggleModal(false);
+
+  if (!errors) state.emailsSent = true;
+  toast(
+    !errors
+      ? i18n.t('sorteo_sent_ok', { n: sent })
+      : i18n.t('sorteo_sent_errors', { sent, errors }),
+    !errors ? 'success' : 'error'
+  );
 }
 
-// ==================== EXPORT ====================
-function exportExcel(type){
-  if(typeof XLSX==='undefined'){toast('XLSX not loaded','error');return;}
-  const wb=XLSX.utils.book_new(),members=getAllMembers(),map=Object.fromEntries(members.map(m=>[m.id,m]));
-  if(type==='participants'||type==='all')XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(members.map(m=>({Family:m.familyName,Name:m.name,Email:m.email}))),'Participants');
-  if(type==='wishlists'||type==='all'){const d=[];members.forEach(m=>(state.wishlists[m.id]||[]).forEach((w,i)=>d.push({Name:m.name,Family:m.familyName,'#':i+1,Gift:w.title,Link:w.link,Description:w.description,Notes:w.notes})));if(!d.length)d.push({Name:'No wishlists'});XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(d),'Wishlists');}
-  if(type==='sorteo'||type==='all'){const d=(state.sorteoResult||[]).map(r=>{const g=map[r.giverId],rv=map[r.receiverId];return{Giver:g?.name||'?',GiverFamily:g?.familyName||'?',GiverEmail:g?.email||'?',Receiver:rv?.name||'?',ReceiverFamily:rv?.familyName||'?'};});if(!d.length)d.push({Giver:'No draw'});XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(d),'Draw');}
-  const fn=`${(state.config.eventName||'exchange').replace(/[^a-zA-Z0-9]/g,'_')}_${type}.xlsx`;XLSX.writeFile(wb,fn);toast('\u2705 '+fn,'success');
+async function sendTestEmails() {
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const { emailjsPublicKey, emailjsServiceId, emailjsTemplateId, eventName } = state.config;
+  if (!emailjsPublicKey || !emailjsServiceId || !emailjsTemplateId) {
+    return toast(i18n.t('sorteo_configure_email'), 'error');
+  }
+  const members = getAllMembers().filter((m) => m.email);
+  if (!members.length) return toast(i18n.t('sorteo_test_no_emails'), 'error');
+  if (!(await swalConfirm(i18n.t('sorteo_test_confirm', { n: members.length })))) return;
+
+  try {
+    emailjs.init(emailjsPublicKey);
+  } catch {
+    return toast('EmailJS error', 'error');
+  }
+
+  const btn = document.getElementById('testEmail');
+  btn.disabled = true;
+  let sent = 0;
+  let errors = 0;
+  const ev = eventName || 'Intercambio Familiar';
+
+  for (const m of members) {
+    const body =
+      '<div style="font-family:Segoe UI,system-ui,sans-serif;max-width:500px;margin:0 auto;border-radius:14px;overflow:hidden;border:1px solid #e5e7eb;">' +
+      '<div style="background:linear-gradient(135deg,#142821,#0b1411);padding:20px;text-align:center;">' +
+      '<h2 style="color:#f5d592;margin:0;">' + esc(ev) + ' · TEST</h2></div>' +
+      '<div style="padding:24px;background:#fff;">' +
+      '<p style="font-size:16px;color:#182620;">Hola <strong>' + esc(m.name) + '</strong>,</p>' +
+      '<p style="color:#4e6158;">Este es un correo de verificación para confirmar que recibirás las notificaciones del intercambio familiar.</p>' +
+      '</div></div>';
+
+    try {
+      await emailjs.send(emailjsServiceId, emailjsTemplateId, {
+        to_email: m.email,
+        email_subject: '🎄 TEST - ' + ev,
+        email_body: body
+      });
+      sent++;
+      btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> ${sent}/${members.length}...`;
+      await sleep(1800);
+    } catch (e) {
+      console.error(e);
+      errors++;
+    }
+  }
+
+  btn.disabled = false;
+  btn.innerHTML = `<i class="fas fa-flask"></i> <span>${esc(i18n.t('sorteo_test_email'))}</span>`;
+  toast(
+    !errors
+      ? i18n.t('sorteo_sent_ok', { n: sent })
+      : i18n.t('sorteo_sent_errors', { sent, errors }),
+    !errors ? 'success' : 'error'
+  );
+}
+
+// ==================== EXCEL EXPORT ====================
+function exportExcel(type) {
+  if (typeof XLSX === 'undefined') return toast('XLSX not loaded', 'error');
+  const wb = XLSX.utils.book_new();
+  const members = getAllMembers();
+  const map = Object.fromEntries(members.map((m) => [m.id, m]));
+
+  if (type === 'participants' || type === 'all') {
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(
+        members.map((m) => ({
+          Family: m.familyName,
+          Name: m.name,
+          Email: m.email || ''
+        }))
+      ),
+      'Participants'
+    );
+  }
+
+  if (type === 'wishlists' || type === 'all') {
+    const rows = [];
+    members.forEach((m) =>
+      (state.wishlists[m.id] || []).forEach((w, i) =>
+        rows.push({
+          Name: m.name,
+          Family: m.familyName,
+          '#': i + 1,
+          Gift: w.title,
+          Description: w.description || '',
+          Link: w.link || '',
+          Notes: w.notes || ''
+        })
+      )
+    );
+    if (!rows.length) rows.push({ Name: 'No wishlists' });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Wishlists');
+  }
+
+  if (type === 'sorteo' || type === 'all') {
+    const rows = (state.sorteoResult || []).map((r) => {
+      const g = map[r.giverId];
+      const rv = map[r.receiverId];
+      return {
+        Giver: g?.name || '?',
+        GiverFamily: g?.familyName || '?',
+        GiverEmail: g?.email || '',
+        Receiver: rv?.name || '?',
+        ReceiverFamily: rv?.familyName || '?'
+      };
+    });
+    if (!rows.length) rows.push({ Giver: 'No draw' });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Draw');
+  }
+
+  const fn = `${(state.config.eventName || 'exchange').replace(/[^a-zA-Z0-9]/g, '_')}_${type}.xlsx`;
+  XLSX.writeFile(wb, fn);
+  toast(fn, 'success');
 }
