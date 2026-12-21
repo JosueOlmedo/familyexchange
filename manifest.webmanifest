@@ -2,7 +2,7 @@
   "id": "./my-list.html",
   "name": "Intercambio Familiar",
   "short_name": "Intercambio",
-  "description": "Organiza tu intercambio familiar, listas de deseos, mensajes anónimos y amigo secreto.",
+  "description": "Organiza tu intercambio familiar, cumpleaños, listas de deseos, mensajes anónimos y amigo secreto.",
   "start_url": "./my-list.html",
   "scope": "./",
   "display": "standalone",
@@ -43,6 +43,13 @@
       "short_name": "Mi Lista",
       "description": "Consulta y edita tus deseos del intercambio",
       "url": "./my-list.html#mylist",
+      "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Cumpleaños Familiares",
+      "short_name": "Cumpleaños",
+      "description": "Calendario de cumpleaños y listas de regalos",
+      "url": "./my-list.html#birthdays",
       "icons": [{ "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {

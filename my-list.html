@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#0b1411">
-  <meta name="description" content="Portal de participantes — Mi lista de deseos, amigo secreto y mensajes anónimos.">
+  <meta name="description" content="Portal de participantes — Intercambio, cumpleaños familiares, listas de deseos y mensajes anónimos.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Intercambio">
@@ -39,6 +39,13 @@
 
       <div id="authContent"></div>
       <div id="authError" class="auth-error hidden" role="alert"></div>
+
+      <div style="margin-top:0.95rem;">
+        <button type="button" class="btn btn-secondary btn-sm btn-block" id="authManageEmailBtn" data-requires-online="true">
+          <i class="fas fa-user-gear"></i>
+          <span data-i18n="manage_by_email_btn">Administrar perfiles con mi correo</span>
+        </button>
+      </div>
 
       <div class="auth-footer">
         <div class="auth-toggles">
@@ -86,7 +93,7 @@
   <!-- ==================== PWA INSTALL BANNER ==================== -->
   <div id="pwaInstallBanner" class="pwa-banner hidden"></div>
 
-  <!-- ==================== NAVIGATION (BOTTOM ON MOBILE, TOP ON DESKTOP) ==================== -->
+  <!-- ==================== NAVIGATION (4 TABS: BOTTOM ON MOBILE, TOP ON DESKTOP) ==================== -->
   <nav id="appNav" class="app-nav hidden" aria-label="Main Navigation">
     <button type="button" class="nav-btn active" data-section="mylist">
       <i class="fas fa-gift"></i>
@@ -95,6 +102,11 @@
     <button type="button" class="nav-btn" data-section="result">
       <i class="fas fa-wand-magic-sparkles"></i>
       <span data-i18n="nav_my_match">Mi Amigo</span>
+    </button>
+    <button type="button" class="nav-btn" data-section="birthdays">
+      <i class="fas fa-cake-candles"></i>
+      <span data-i18n="nav_birthdays">Cumpleaños</span>
+      <span id="bdayNavBadge" class="nav-badge hidden">!</span>
     </button>
     <button type="button" class="nav-btn" data-section="messages">
       <i class="fas fa-comments"></i>
@@ -105,7 +117,7 @@
 
   <!-- ==================== MAIN CONTENT ==================== -->
   <main id="appContent" class="app-main hidden">
-    <!-- TAB 1: MI LISTA -->
+    <!-- TAB 1: MI LISTA NAVIDEÑA -->
     <section id="mylist" class="section active">
       <div class="card">
         <div class="section-header">
@@ -174,7 +186,6 @@
           </span>
         </div>
 
-        <!-- Anti-Spoiler Stage -->
         <div class="spoiler-stage">
           <button type="button" class="spoiler-cover" id="spoilerCoverBtn">
             <span class="chip chip-gold">
@@ -203,7 +214,6 @@
           </div>
         </div>
 
-        <!-- Revealed Match Details (Wishlist + Purchased Button) -->
         <div id="matchDetailsSection" class="hidden">
           <h3 class="sub-heading">
             <i class="fas fa-list-check"></i>
@@ -221,7 +231,119 @@
       </div>
     </section>
 
-    <!-- TAB 3: MENSAJES ANÓNIMOS -->
+    <!-- TAB 3: CUMPLEAÑOS FAMILIARES -->
+    <section id="birthdays" class="section">
+      <div class="thread-switcher" role="tablist" style="margin-bottom:1.1rem;">
+        <button type="button" class="thread-tab active" id="bdaySubTabCal" data-bday-sub="calendar">
+          <i class="fas fa-calendar-days"></i>
+          <span data-i18n="bday_tab_calendar">Calendario y Próximos</span>
+        </button>
+        <button type="button" class="thread-tab" id="bdaySubTabMine" data-bday-sub="mine">
+          <i class="fas fa-cake-candles"></i>
+          <span data-i18n="bday_tab_mine">Mi Cumple y Lista</span>
+        </button>
+      </div>
+
+      <!-- SUB-VIEW A: CALENDAR & UPCOMING BIRTHDAYS -->
+      <div id="bdayCalendarPane">
+        <div class="card">
+          <div class="section-header" style="margin-bottom:0.65rem;">
+            <div>
+              <h2 class="section-title">
+                <i class="fas fa-cake-candles"></i>
+                <span data-i18n="bday_upcoming_title">Próximos Cumpleaños</span>
+              </h2>
+            </div>
+          </div>
+          <div id="bdayUpcomingList"></div>
+        </div>
+
+        <div class="card">
+          <div class="bday-cal-header">
+            <button type="button" class="icon-btn" id="calPrevMonth" aria-label="Previous month">
+              <i class="fas fa-chevron-left"></i>
+            </button>
+            <span class="bday-cal-title" id="calMonthLabel"></span>
+            <button type="button" class="icon-btn" id="calNextMonth" aria-label="Next month">
+              <i class="fas fa-chevron-right"></i>
+            </button>
+          </div>
+          <div class="bday-weekdays" id="calWeekdaysRow"></div>
+          <div class="bday-cal-grid" id="calDaysGrid"></div>
+          <p class="section-subtitle" style="margin-top:0.85rem;text-align:center;" data-i18n="bday_calendar_hint"></p>
+        </div>
+      </div>
+
+      <!-- SUB-VIEW B: MY BIRTHDAY DATE, MY BIRTHDAY WISHLIST & Q&A INBOX -->
+      <div id="bdayMinePane" class="hidden">
+        <div class="card">
+          <div class="section-header" style="margin-bottom:0.75rem;">
+            <div>
+              <h2 class="section-title">
+                <i class="fas fa-calendar-days"></i>
+                <span data-i18n="bday_my_date_title">Mi Fecha de Nacimiento</span>
+              </h2>
+              <p class="section-subtitle" data-i18n="bday_my_date_desc"></p>
+            </div>
+          </div>
+
+          <form id="myBirthdayDateForm" autocomplete="off">
+            <div class="bday-date-grid">
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="myBdayDay" data-i18n="bday_day_label">Día</label>
+                <input type="number" id="myBdayDay" min="1" max="31" placeholder="14" required data-requires-online="true">
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="myBdayMonth" data-i18n="bday_month_label">Mes</label>
+                <select id="myBdayMonth" required data-requires-online="true"></select>
+              </div>
+              <div class="form-group bday-year-group" style="margin-bottom:0;">
+                <label for="myBdayYear" data-i18n="bday_year_label">Año de nacimiento</label>
+                <input type="number" id="myBdayYear" min="1900" max="2100" required data-i18n-placeholder="bday_year_placeholder" data-requires-online="true">
+              </div>
+            </div>
+            <div style="margin-top:0.85rem;">
+              <button type="submit" class="btn btn-primary btn-sm" id="saveMyBdayDateBtn" data-requires-online="true">
+                <i class="fas fa-check"></i>
+                <span data-i18n="bday_save_date">Guardar Fecha</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="section-header">
+            <div>
+              <h2 class="section-title">
+                <i class="fas fa-gifts"></i>
+                <span data-i18n="bday_my_wishes_title">Mis Deseos de Cumpleaños</span>
+              </h2>
+              <p class="section-subtitle" data-i18n="bday_my_wishes_subtitle"></p>
+            </div>
+            <button type="button" class="btn btn-festive btn-sm" id="openAddBdayGiftBtn" data-requires-online="true">
+              <i class="fas fa-plus"></i>
+              <span data-i18n="bday_add_wish">Agregar deseo de cumple</span>
+            </button>
+          </div>
+
+          <div id="myBdayWishlistItems" class="gift-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="section-header" style="margin-bottom:0.75rem;">
+            <div>
+              <h2 class="section-title">
+                <i class="fas fa-circle-question"></i>
+                <span data-i18n="bday_my_qa_title">Preguntas Anónimas de Familiares</span>
+              </h2>
+            </div>
+          </div>
+          <div id="myBdayQuestionsList" class="qa-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: MENSAJES ANÓNIMOS DEL SORTEO -->
     <section id="messages" class="section">
       <div class="card" id="messagesLockedCard">
         <div class="empty-state">
@@ -266,7 +388,7 @@
     </section>
   </main>
 
-  <!-- ==================== GIFT BOTTOM SHEET EDITOR ==================== -->
+  <!-- ==================== GIFT BOTTOM SHEET EDITOR (SHARED CHRISTMAS + BIRTHDAY) ==================== -->
   <div id="giftSheetOverlay" class="sheet-overlay hidden" role="dialog" aria-modal="true">
     <div class="bottom-sheet">
       <div class="sheet-handle"></div>
@@ -305,7 +427,7 @@
         </div>
 
         <div class="form-group">
-          <label for="giftNotesInput" data-i18n="gift_notes_label">Notas adicionales para tu amigo secreto</label>
+          <label for="giftNotesInput" id="giftNotesLabel" data-i18n="gift_notes_label">Notas adicionales para tu amigo secreto</label>
           <textarea id="giftNotesInput" rows="2" maxlength="220" data-i18n-placeholder="gift_notes_placeholder"></textarea>
         </div>
 
@@ -320,11 +442,166 @@
     </div>
   </div>
 
+  <!-- ==================== RELATIVE BIRTHDAY DETAIL BOTTOM SHEET ==================== -->
+  <div id="bdayDetailSheetOverlay" class="sheet-overlay hidden" role="dialog" aria-modal="true">
+    <div class="bottom-sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3>
+          <span id="bdayDetailAvatar" style="font-size:1.45rem;">🎂</span>
+          <span id="bdayDetailTitle"></span>
+        </h3>
+        <button type="button" class="icon-btn btn-ghost" id="closeBdayDetailSheet" aria-label="Close">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+
+      <div class="chips-row" style="align-items:center;justify-content:space-between;">
+        <div style="display:flex;gap:0.4rem;flex-wrap:wrap;" id="bdayDetailChips"></div>
+        <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+          <button type="button" class="btn btn-gold btn-sm" id="startSurprisePoolBtn" data-requires-online="true">
+            <i class="fas fa-hand-holding-heart"></i>
+            <span data-i18n="bday_surprise_pool_btn">Abrir cooperacha sorpresa</span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" id="sendBdayReminderBtn" data-requires-online="true">
+            <i class="fas fa-bell"></i>
+            <span data-i18n="bday_send_reminder_btn">Recordar al grupo por correo</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="notice-banner gold" style="padding:0.7rem 0.9rem;">
+        <i class="fas fa-user-secret"></i>
+        <div>
+          <p id="bdayDetailPrivacyText" style="margin:0;"></p>
+        </div>
+      </div>
+
+      <div id="activeBdayPoolsContainer"></div>
+
+      <div id="otherBdayWishlist" class="gift-list"></div>
+
+      <h4 class="sub-heading" id="otherBdayQaHeading"></h4>
+      <div id="otherBdayQaList" class="qa-list"></div>
+
+      <form id="otherBdayQaForm" class="chat-composer" autocomplete="off">
+        <input type="text" id="otherBdayQaInput" maxlength="220" data-i18n-placeholder="bday_qa_ask_placeholder" data-requires-online="true">
+        <button type="submit" class="btn btn-gold" id="otherBdayQaBtn" data-requires-online="true">
+          <i class="fas fa-paper-plane"></i>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== BIRTHDAY CLAIM / COOPERACHA COORDINATOR SHEET ==================== -->
+  <div id="bdayClaimSheetOverlay" class="sheet-overlay hidden" role="dialog" aria-modal="true" style="z-index:270;">
+    <div class="bottom-sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3>
+          <i class="fas fa-hand-holding-heart"></i>
+          <span id="bdayClaimSheetTitle"></span>
+        </h3>
+        <button type="button" class="icon-btn btn-ghost" id="closeBdayClaimSheet" aria-label="Close">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+
+      <p id="bdayClaimGiftName" style="font-weight:700;color:var(--accent-gold);margin-bottom:0.9rem;"></p>
+
+      <form id="bdayClaimForm" autocomplete="off">
+        <div class="form-group hidden" id="surpriseTitleGroup">
+          <label for="surpriseGiftTitleInput" data-i18n="bday_surprise_title_label">¿Para qué regalo sorpresa están cooperando? *</label>
+          <input type="text" id="surpriseGiftTitleInput" maxlength="100" data-i18n-placeholder="bday_surprise_title_placeholder">
+        </div>
+
+        <div class="form-group" id="claimModeGroup">
+          <label data-i18n="bday_claim_mode_label">¿Cómo lo quieren organizar ustedes?</label>
+          <div class="radio-stack">
+            <label class="radio-card" id="claimModeSingleRow">
+              <input type="radio" name="claimMode" value="single" id="claimModeSingle" checked>
+              <span data-i18n="bday_mode_single">Yo lo compro por mi cuenta (individual)</span>
+            </label>
+            <label class="radio-card">
+              <input type="radio" name="claimMode" value="pool" id="claimModePool">
+              <span id="claimModePoolText"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label data-i18n="bday_claim_status_label">Estado del regalo:</label>
+          <div class="radio-stack">
+            <label class="radio-card">
+              <input type="radio" name="claimStatus" value="reserved" id="claimStatusReserved" checked>
+              <span data-i18n="bday_status_reserved">Lo voy a comprar (Apartado)</span>
+            </label>
+            <label class="radio-card">
+              <input type="radio" name="claimStatus" value="purchased" id="claimStatusPurchased">
+              <span data-i18n="bday_status_purchased">Ya lo compré</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label id="bdayVisibilityLabel"></label>
+          <div class="radio-stack">
+            <label class="radio-card">
+              <input type="radio" name="claimVis" value="visible" id="claimVisShow" checked>
+              <span data-i18n="bday_vis_show_name">Mostrar mi nombre para coordinarnos</span>
+            </label>
+            <label class="radio-card">
+              <input type="radio" name="claimVis" value="anon" id="claimVisHide">
+              <span data-i18n="bday_vis_hide_name">Mantener mi nombre oculto ("Un familiar")</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="claimNoteInput" data-i18n="bday_claim_note_label">Nota opcional para otros familiares:</label>
+          <input type="text" id="claimNoteInput" maxlength="140" data-i18n-placeholder="bday_claim_note_placeholder">
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="claimNotifyGroupInput">
+          <span id="claimNotifyGroupLabel"></span>
+        </label>
+
+        <div class="sheet-footer">
+          <button type="button" class="btn btn-secondary" id="cancelBdayClaimSheet" data-i18n="cancel">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="saveBdayClaimBtn" data-requires-online="true">
+            <i class="fas fa-check"></i>
+            <span data-i18n="bday_claim_save_btn">Confirmar</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== ACCOUNT SWITCHER & EMAIL OTP MANAGER SHEET ==================== -->
+  <div id="accountSheetOverlay" class="sheet-overlay hidden" role="dialog" aria-modal="true" style="z-index:260;">
+    <div class="bottom-sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3>
+          <i class="fas fa-user-gear"></i>
+          <span id="accountSheetTitle"></span>
+        </h3>
+        <button type="button" class="icon-btn btn-ghost" id="closeAccountSheet" aria-label="Close">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      <div id="accountSheetBody"></div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
 
+  <script src="js/validators.js"></script>
   <script src="js/storage.js"></script>
   <script src="js/i18n.js"></script>
   <script src="js/pwa.js"></script>
+  <script src="js/birthdays.js"></script>
   <script src="js/participant.js"></script>
 </body>
 </html>

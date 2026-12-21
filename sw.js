@@ -1,15 +1,17 @@
 // ==================== SERVICE WORKER (FamilyExchange PWA) ====================
-const SHELL_CACHE = 'familyexchange-shell-v3.0.0';
-const CDN_CACHE = 'familyexchange-cdn-v3.0.0';
+const SHELL_CACHE = 'familyexchange-shell-v3.1.3';
+const CDN_CACHE = 'familyexchange-cdn-v3.1.3';
 
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './my-list.html',
   './css/styles.css',
+  './js/validators.js',
   './js/storage.js',
   './js/i18n.js',
   './js/pwa.js',
+  './js/birthdays.js',
   './js/participant.js',
   './js/app.js',
   './manifest.webmanifest',
@@ -62,12 +64,10 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (!url.protocol.startsWith('http')) return;
 
-  // Never cache Firebase RTDB or EmailJS API traffic in SW (handled by CloudStorage snapshot cache)
   if (BYPASS_HOSTS.some((h) => url.hostname.includes(h))) {
     return;
   }
 
-  // Stale-While-Revalidate for CDN fonts, icons, and scripts
   if (CDN_HOSTS.some((h) => url.hostname.includes(h))) {
     event.respondWith(
       caches.open(CDN_CACHE).then(async (cache) => {
@@ -86,7 +86,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin App Shell: Network-First with instant Cache Fallback for offline support & fresh deploys
   if (url.origin === self.location.origin) {
     event.respondWith(
       fetch(request)
@@ -98,7 +97,6 @@ self.addEventListener('fetch', (event) => {
           return res;
         })
         .catch(async () => {
-          // Match ignoring query string for ?id=... participant links
           const cachedExact = await caches.match(request);
           if (cachedExact) return cachedExact;
           const cachedIgnoreSearch = await caches.match(request, { ignoreSearch: true });

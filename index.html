@@ -145,17 +145,17 @@
 
         <div class="form-group">
           <label for="eventName" data-i18n="config_event_name">Nombre del evento:</label>
-          <input type="text" id="eventName" placeholder="Intercambio Navidad 2026">
+          <input type="text" id="eventName" maxlength="80" placeholder="Intercambio Navidad 2026">
         </div>
 
         <div class="form-grid-2">
           <div class="form-group">
             <label for="maxGifts" data-i18n="config_max_gifts">Máximo de regalos por lista:</label>
-            <input type="number" id="maxGifts" min="1" max="20" value="5">
+            <input type="number" id="maxGifts" min="1" max="20" step="1" value="5">
           </div>
           <div class="form-group">
             <label for="budget" data-i18n="config_budget">Presupuesto sugerido (opcional):</label>
-            <input type="text" id="budget" placeholder="$500 MXN">
+            <input type="text" id="budget" maxlength="40" placeholder="$500 MXN">
           </div>
         </div>
 
@@ -227,6 +227,19 @@
 
     <!-- SECTION 2: FAMILIES -->
     <section id="families" class="section">
+      <div class="card hidden" id="duplicatesDetectorCard">
+        <div class="section-header" style="margin-bottom:0.65rem;">
+          <div>
+            <h2 class="section-title">
+              <i class="fas fa-code-merge"></i>
+              <span data-i18n="admin_dups_title">Posibles Duplicados o Correos Compartidos</span>
+            </h2>
+            <p class="section-subtitle" data-i18n="admin_dups_desc"></p>
+          </div>
+        </div>
+        <div id="duplicatesDetectorList"></div>
+      </div>
+
       <div class="card hidden" id="extraRequestsCard">
         <div class="section-header" style="margin-bottom:0.75rem;">
           <h2 class="section-title">
@@ -251,7 +264,7 @@
         <form id="addFamilyForm" class="form-row" autocomplete="off">
           <div class="form-group">
             <label for="familyName" data-i18n="families_name_label">Nombre de la familia o grupo:</label>
-            <input type="text" id="familyName" data-i18n-placeholder="families_name_placeholder">
+            <input type="text" id="familyName" maxlength="50" data-i18n-placeholder="families_name_placeholder">
           </div>
           <button type="submit" class="btn btn-primary" id="addFamily" data-requires-online="true">
             <i class="fas fa-plus"></i>
@@ -369,6 +382,10 @@
             <i class="fas fa-shuffle"></i>
             <span data-i18n="export_sorteo">Parejas del Sorteo</span>
           </button>
+          <button type="button" class="btn btn-secondary" id="exportBirthdays">
+            <i class="fas fa-cake-candles"></i>
+            <span data-i18n="export_birthdays">Cumpleaños</span>
+          </button>
         </div>
 
         <button type="button" class="btn btn-primary btn-block" id="exportAll">
@@ -426,6 +443,51 @@
     </div>
   </div>
 
+  <!-- ==================== ADMIN BIRTHDAY 1:1 BOTTOM SHEET ==================== -->
+  <div id="adminBdaySheet" class="sheet-overlay hidden" role="dialog" aria-modal="true">
+    <div class="bottom-sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3>
+          <i class="fas fa-cake-candles"></i>
+          <span id="adminBdaySheetTitle">Cumpleaños</span>
+        </h3>
+        <button type="button" class="icon-btn btn-ghost" id="closeAdminBdaySheet" aria-label="Close">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+
+      <form id="adminBdayForm" autocomplete="off">
+        <div class="bday-date-grid">
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="adminBdayDay" data-i18n="bday_day_label">Día</label>
+            <input type="number" id="adminBdayDay" min="1" max="31" placeholder="14" required>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="adminBdayMonth" data-i18n="bday_month_label">Mes</label>
+            <select id="adminBdayMonth" required></select>
+          </div>
+          <div class="form-group bday-year-group" style="margin-bottom:0;">
+            <label for="adminBdayYear" data-i18n="bday_year_label">Año de nacimiento</label>
+            <input type="number" id="adminBdayYear" min="1900" max="2100" required data-i18n-placeholder="bday_year_placeholder">
+          </div>
+        </div>
+
+        <div class="sheet-footer">
+          <button type="button" class="btn btn-danger hidden" id="clearAdminBdayBtn" data-requires-online="true">
+            <i class="fas fa-trash"></i>
+            <span data-i18n="admin_bday_clear">Quitar fecha</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="cancelAdminBdaySheet" data-i18n="cancel">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="saveAdminBdayBtn" data-requires-online="true">
+            <i class="fas fa-check"></i>
+            <span data-i18n="bday_save_date">Guardar Fecha</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- ==================== POST-DRAW EMAIL SHEET / MODAL ==================== -->
   <div class="sheet-overlay hidden" id="modalOverlay" role="dialog" aria-modal="true">
     <div class="bottom-sheet" style="text-align:center;">
@@ -447,9 +509,11 @@
 
   <div id="toast" class="toast hidden"></div>
 
+  <script src="js/validators.js"></script>
   <script src="js/storage.js"></script>
   <script src="js/i18n.js"></script>
   <script src="js/pwa.js"></script>
+  <script src="js/birthdays.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

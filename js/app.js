@@ -1,11 +1,14 @@
 // ==================== ADMIN PANEL CONTROLLER (Cozy Winter + PWA) ====================
 
 const ADMIN_PIN_SESSION_KEY = 'intercambio_admin_pin_ok_v3';
+const DISMISSED_DUPS_KEY = 'intercambio_dismissed_dups_v3';
 
 let state = {
   config: {},
   families: [],
   wishlists: {},
+  birthdays: {},
+  birthdayWishlists: {},
   sorteoResult: null,
   sorteoDate: null,
   emailsSent: false
@@ -14,6 +17,7 @@ let state = {
 let activeAdminSection = 'config';
 let arePairsRevealed = false;
 let editingAdminGiftIdx = -1;
+let editingAdminBdayMemberId = null;
 let refreshTimer = null;
 let eventsBound = false;
 
@@ -30,6 +34,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       config: data.config || {},
       families: data.families || [],
       wishlists: data.wishlists || {},
+      birthdays: data.birthdays || {},
+      birthdayWishlists: data.birthdayWishlists || {},
       sorteoResult: data.sorteoResult || null,
       sorteoDate: data.sorteoDate || null,
       emailsSent: false
@@ -58,6 +64,7 @@ function showApp() {
   updateHeaderSubtitle();
   loadConfigUI();
   renderFamilies();
+  renderDuplicatesDetector();
   loadExtraRequests();
   populateWishlistSelect();
   renderAllWishlists();
@@ -71,15 +78,19 @@ function showApp() {
     const el = document.activeElement;
     if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
     if (!document.getElementById('adminGiftSheet').classList.contains('hidden')) return;
+    if (!document.getElementById('adminBdaySheet').classList.contains('hidden')) return;
 
     const data = await CloudStorage.load();
     if (!data || data._offline) return;
     state.families = data.families || [];
     state.wishlists = data.wishlists || {};
+    state.birthdays = data.birthdays || {};
+    state.birthdayWishlists = data.birthdayWishlists || {};
     state.sorteoResult = data.sorteoResult || null;
     state.sorteoDate = data.sorteoDate || null;
 
     renderFamilies();
+    renderDuplicatesDetector();
     loadExtraRequests();
     renderAllWishlists();
     renderMemberUrls();
@@ -96,7 +107,13 @@ function bindEvents() {
   if (eventsBound) return;
   eventsBound = true;
 
-  // PIN form & controls
+  // PIN form & live numeric sanitization
+  document.getElementById('pinInput').addEventListener('input', (e) => {
+    e.target.value = e.target.value.replace(/\D/g, '').slice(0, 12);
+  });
+  document.getElementById('adminPin').addEventListener('input', (e) => {
+    e.target.value = e.target.value.replace(/\D/g, '').slice(0, 12);
+  });
   document.getElementById('pinForm').addEventListener('submit', (e) => {
     e.preventDefault();
     checkPin();
@@ -143,7 +160,17 @@ function bindEvents() {
   document.getElementById('exportParticipants').addEventListener('click', () => exportExcel('participants'));
   document.getElementById('exportWishlists').addEventListener('click', () => exportExcel('wishlists'));
   document.getElementById('exportSorteo').addEventListener('click', () => exportExcel('sorteo'));
+  document.getElementById('exportBirthdays').addEventListener('click', () => exportExcel('birthdays'));
   document.getElementById('exportAll').addEventListener('click', () => exportExcel('all'));
+
+  // Admin 1:1 Birthday Bottom Sheet
+  document.getElementById('closeAdminBdaySheet').addEventListener('click', closeAdminBdaySheet);
+  document.getElementById('cancelAdminBdaySheet').addEventListener('click', closeAdminBdaySheet);
+  document.getElementById('adminBdaySheet').addEventListener('click', (e) => {
+    if (e.target.id === 'adminBdaySheet') closeAdminBdaySheet();
+  });
+  document.getElementById('adminBdayForm').addEventListener('submit', handleSaveAdminBirthday);
+  document.getElementById('clearAdminBdayBtn').addEventListener('click', handleClearAdminBirthday);
 }
 
 function switchAdminSection(sectionId) {
@@ -162,6 +189,7 @@ function switchAdminSection(sectionId) {
 
   if (sectionId === 'families') {
     renderFamilies();
+    renderDuplicatesDetector();
     loadExtraRequests();
   } else if (sectionId === 'wishlists') {
     const prevSelected = document.getElementById('wishlistPerson').value;
@@ -181,8 +209,8 @@ function showPinScreen() {
 }
 
 function checkPin() {
-  const entered = document.getElementById('pinInput').value;
-  if (entered === String(state.config.adminPin)) {
+  const entered = String(document.getElementById('pinInput').value || '').trim();
+  if (entered && entered === String(state.config.adminPin)) {
     sessionStorage.setItem(ADMIN_PIN_SESSION_KEY, '1');
     document.getElementById('pinInput').value = '';
     showApp();
@@ -237,6 +265,7 @@ function toggleLang() {
   if (!document.getElementById('mainContent').classList.contains('hidden')) {
     const prevSelected = document.getElementById('wishlistPerson').value;
     renderFamilies();
+    renderDuplicatesDetector();
     loadExtraRequests();
     populateWishlistSelect(prevSelected);
     renderAllWishlists();
@@ -285,21 +314,28 @@ function loadConfigUI() {
 
 async function saveConfig() {
   if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
-  const nextConfig = {
-    maxGifts: parseInt(document.getElementById('maxGifts').value, 10) || 5,
+  const rawConfig = {
+    maxGifts: document.getElementById('maxGifts').value,
     eventName: document.getElementById('eventName').value.trim() || 'Intercambio Navidad 2026',
-    budget: document.getElementById('budget').value.trim(),
-    adminPin: document.getElementById('adminPin').value.trim(),
-    senderEmail: document.getElementById('senderEmail').value.trim(),
-    emailjsPublicKey: document.getElementById('emailjsPublicKey').value.trim(),
-    emailjsServiceId: document.getElementById('emailjsServiceId').value.trim(),
-    emailjsTemplateId: document.getElementById('emailjsTemplateId').value.trim()
+    budget: document.getElementById('budget').value,
+    adminPin: document.getElementById('adminPin').value,
+    senderEmail: document.getElementById('senderEmail').value,
+    emailjsPublicKey: document.getElementById('emailjsPublicKey').value,
+    emailjsServiceId: document.getElementById('emailjsServiceId').value,
+    emailjsTemplateId: document.getElementById('emailjsTemplateId').value
   };
+
+  const check = DataValidator.validateEventConfig(rawConfig);
+  if (!check.valid) {
+    return toast(i18n.t(check.errorKey), 'error');
+  }
+  const nextConfig = check.value;
 
   const ok = await CloudStorage.saveConfig(nextConfig);
   if (!ok) return toast(i18n.t('save_error'), 'error');
 
   state.config = nextConfig;
+  loadConfigUI();
   if (nextConfig.adminPin) sessionStorage.setItem(ADMIN_PIN_SESSION_KEY, '1');
   updateHeaderSubtitle();
   toast(i18n.t('config_saved'), 'success');
@@ -310,9 +346,7 @@ function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 function esc(s) {
-  const d = document.createElement('div');
-  d.textContent = s == null ? '' : String(s);
-  return d.innerHTML;
+  return DataValidator.escapeHtml(s);
 }
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -368,8 +402,9 @@ function getAllMembers() {
 async function addFamily() {
   if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
   const input = document.getElementById('familyName');
-  const name = input.value.trim();
-  if (!name) return toast(i18n.t('families_name_label'), 'error');
+  const check = DataValidator.validateFamilyName(input.value);
+  if (!check.valid) return toast(i18n.t(check.errorKey), 'error');
+  const name = check.value;
 
   state.families.push({ id: uid(), name, members: [] });
   const ok = await CloudStorage.saveFamilies(state.families);
@@ -406,38 +441,60 @@ function renderFamilies() {
             <span>${esc(f.name)}</span>
             <span class="chip" style="font-family:var(--font-sans);">${(f.members || []).length}</span>
           </h3>
-          <button type="button" class="icon-btn btn-danger" onclick="removeFamily('${esc(f.id)}')" data-requires-online="true" title="${esc(i18n.t('delete'))}">
+          <button type="button" class="icon-btn btn-danger" data-rm-family="${esc(f.id)}" data-requires-online="true" title="${esc(i18n.t('delete'))}">
             <i class="fas fa-trash"></i>
           </button>
         </div>
 
         <div class="member-list" id="members-${esc(f.id)}">
           ${(f.members || [])
-            .map(
-              (m) => `
+            .map((m) => {
+              const bday = state.birthdays?.[m.id];
+              const monthsShort = i18n.t('months_short').split(',');
+              const bdayLabel = bday
+                ? BirthdayHelpers.formatShortDate(bday, monthsShort)
+                : i18n.t('admin_bday_none');
+              return `
               <div class="member-card-row">
                 <div class="member-avatar-tag" title="${esc(m.password ? i18n.t('member_has_pw') : i18n.t('member_no_pw'))}">
-                  ${esc(m.avatar || (m.password ? '🎅' : '👤'))}
+                  ${esc(DataValidator.sanitizeAvatar(m.avatar, m.password ? '🎅' : '👤'))}
                 </div>
                 <input
                   type="text"
+                  maxlength="40"
                   value="${esc(m.name)}"
                   placeholder="${esc(i18n.t('name'))}"
-                  onchange="updateMember('${esc(f.id)}','${esc(m.id)}','name',this.value)"
+                  data-member-input="name"
+                  data-fid="${esc(f.id)}"
+                  data-mid="${esc(m.id)}"
                   data-requires-online="true"
                 >
                 <input
                   type="email"
+                  maxlength="120"
                   value="${esc(m.email || '')}"
                   placeholder="${esc(i18n.t('email'))}"
-                  onchange="updateMember('${esc(f.id)}','${esc(m.id)}','email',this.value)"
+                  data-member-input="email"
+                  data-fid="${esc(f.id)}"
+                  data-mid="${esc(m.id)}"
                   data-requires-online="true"
                 >
                 <div class="member-actions">
                   <button
                     type="button"
+                    class="bday-mini-btn ${bday ? 'has-date' : ''}"
+                    data-bday-mid="${esc(m.id)}"
+                    title="${esc(i18n.t('admin_bday_btn_title'))}"
+                    data-requires-online="true"
+                  >
+                    <i class="fas fa-cake-candles"></i>
+                    <span>${esc(bdayLabel)}</span>
+                  </button>
+                  <button
+                    type="button"
                     class="icon-btn"
-                    onclick="resetPassword('${esc(f.id)}','${esc(m.id)}')"
+                    data-reset-pw-fid="${esc(f.id)}"
+                    data-reset-pw-mid="${esc(m.id)}"
                     title="${esc(i18n.t('member_reset_pw_title'))}"
                     data-requires-online="true"
                     style="${m.password ? 'color:var(--accent-gold);' : 'opacity:0.45;'}"
@@ -447,7 +504,8 @@ function renderFamilies() {
                   <button
                     type="button"
                     class="icon-btn"
-                    onclick="unlockMember('${esc(m.id)}','${esc(m.name)}')"
+                    data-unlock-mid="${esc(m.id)}"
+                    data-unlock-name="${esc(m.name)}"
                     title="${esc(i18n.t('member_unlock_title'))}"
                     data-requires-online="true"
                   >
@@ -456,7 +514,8 @@ function renderFamilies() {
                   <button
                     type="button"
                     class="icon-btn btn-danger"
-                    onclick="removeMember('${esc(f.id)}','${esc(m.id)}')"
+                    data-rm-member-fid="${esc(f.id)}"
+                    data-rm-member-mid="${esc(m.id)}"
                     title="${esc(i18n.t('delete'))}"
                     data-requires-online="true"
                   >
@@ -464,12 +523,12 @@ function renderFamilies() {
                   </button>
                 </div>
               </div>
-            `
-            )
+            `;
+            })
             .join('')}
         </div>
 
-        <button type="button" class="btn btn-secondary btn-sm" onclick="addMember('${esc(f.id)}')" data-requires-online="true">
+        <button type="button" class="btn btn-secondary btn-sm" data-add-member="${esc(f.id)}" data-requires-online="true">
           <i class="fas fa-user-plus"></i>
           <span>${esc(i18n.t('families_add_member'))}</span>
         </button>
@@ -477,6 +536,31 @@ function renderFamilies() {
     `
     )
     .join('');
+
+  // Bind safe event listeners (no inline onclick string interpolation)
+  c.querySelectorAll('[data-rm-family]').forEach((b) =>
+    b.addEventListener('click', () => removeFamily(b.dataset.rmFamily))
+  );
+  c.querySelectorAll('[data-add-member]').forEach((b) =>
+    b.addEventListener('click', () => addMember(b.dataset.addMember))
+  );
+  c.querySelectorAll('[data-member-input]').forEach((inp) =>
+    inp.addEventListener('change', () =>
+      updateMember(inp.dataset.fid, inp.dataset.mid, inp.dataset.memberInput, inp.value)
+    )
+  );
+  c.querySelectorAll('[data-bday-mid]').forEach((b) =>
+    b.addEventListener('click', () => openAdminBdaySheet(b.dataset.bdayMid))
+  );
+  c.querySelectorAll('[data-reset-pw-mid]').forEach((b) =>
+    b.addEventListener('click', () => resetPassword(b.dataset.resetPwFid, b.dataset.resetPwMid))
+  );
+  c.querySelectorAll('[data-unlock-mid]').forEach((b) =>
+    b.addEventListener('click', () => unlockMember(b.dataset.unlockMid, b.dataset.unlockName))
+  );
+  c.querySelectorAll('[data-rm-member-mid]').forEach((b) =>
+    b.addEventListener('click', () => removeMember(b.dataset.rmMemberFid, b.dataset.rmMemberMid))
+  );
 }
 
 async function addMember(fid) {
@@ -499,18 +583,43 @@ async function updateMember(fid, mid, field, value) {
   const m = f?.members?.find((x) => x.id === mid);
   if (!m) return;
 
-  if (
-    field === 'name' &&
-    value.trim() &&
-    f.members.find((x) => x.id !== mid && x.name?.trim().toLowerCase() === value.trim().toLowerCase())
-  ) {
-    toast(i18n.t('member_duplicate_name', { name: value }), 'error');
-    renderFamilies();
+  let cleanVal = '';
+  if (field === 'name') {
+    const trimmed = String(value || '').trim();
+    if (trimmed) {
+      const nameCheck = DataValidator.validatePersonName(trimmed);
+      if (!nameCheck.valid) {
+        toast(i18n.t(nameCheck.errorKey), 'error');
+        renderFamilies();
+        return;
+      }
+      cleanVal = nameCheck.value;
+      if (
+        f.members.find(
+          (x) => x.id !== mid && x.name?.trim().toLowerCase() === cleanVal.toLowerCase()
+        )
+      ) {
+        toast(i18n.t('member_duplicate_name', { name: cleanVal }), 'error');
+        renderFamilies();
+        return;
+      }
+    }
+  } else if (field === 'email') {
+    const emailCheck = DataValidator.validateEmail(value, { required: false });
+    if (!emailCheck.valid) {
+      toast(i18n.t(emailCheck.errorKey), 'error');
+      renderFamilies();
+      return;
+    }
+    cleanVal = emailCheck.value;
+  } else {
     return;
   }
 
-  m[field] = value.trim();
+  m[field] = cleanVal;
   const ok = await CloudStorage.saveFamilies(state.families);
+  renderFamilies();
+  renderDuplicatesDetector();
   if (ok) toast(i18n.t('saved'), 'success');
 }
 
@@ -527,8 +636,12 @@ async function removeMember(fid, mid) {
 
   f.members = (f.members || []).filter((x) => x.id !== mid);
   delete state.wishlists[mid];
+  delete state.birthdays[mid];
+  delete state.birthdayWishlists[mid];
   await CloudStorage.saveFamilies(state.families);
+  await CloudStorage.saveBirthday(mid, null);
   renderFamilies();
+  renderDuplicatesDetector();
 }
 
 async function removeFamily(fid) {
@@ -564,6 +677,192 @@ async function unlockMember(mid, memberName) {
   toast(i18n.t('member_unlocked_ok'), 'success');
 }
 
+// ==================== ADMIN 1:1 BIRTHDAY EDITOR ====================
+function openAdminBdaySheet(mid) {
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const member = getAllMembers().find((m) => m.id === mid);
+  if (!member) return;
+
+  editingAdminBdayMemberId = mid;
+  document.getElementById('adminBdaySheetTitle').textContent = i18n.t('admin_bday_modal_title', {
+    name: member.name
+  });
+
+  const months = i18n.t('months_list').split(',');
+  const sel = document.getElementById('adminBdayMonth');
+  sel.innerHTML = months.map((name, i) => `<option value="${i + 1}">${esc(name)}</option>`).join('');
+
+  const existing = state.birthdays?.[mid] || null;
+  const yearInput = document.getElementById('adminBdayYear');
+  const currYear = new Date().getFullYear();
+  yearInput.min = String(currYear - 120);
+  yearInput.max = String(currYear);
+
+  document.getElementById('adminBdayDay').value = existing ? existing.day : '';
+  if (existing) sel.value = String(existing.month);
+  yearInput.value = existing?.year || '';
+  document.getElementById('clearAdminBdayBtn').classList.toggle('hidden', !existing);
+
+  document.getElementById('adminBdaySheet').classList.remove('hidden');
+}
+
+function closeAdminBdaySheet() {
+  document.getElementById('adminBdaySheet').classList.add('hidden');
+  editingAdminBdayMemberId = null;
+}
+
+async function handleSaveAdminBirthday(e) {
+  e.preventDefault();
+  if (!navigator.onLine || !editingAdminBdayMemberId) return;
+
+  const dayInt = DataValidator.validateInt(document.getElementById('adminBdayDay').value, { min: 1, max: 31 });
+  const monthInt = DataValidator.validateInt(document.getElementById('adminBdayMonth').value, { min: 1, max: 12 });
+  const rawYear = document.getElementById('adminBdayYear').value.trim();
+
+  if (!dayInt.valid || !monthInt.valid || !rawYear) {
+    return toast(i18n.t('bday_invalid_date'), 'error');
+  }
+
+  const check = BirthdayHelpers.validateBirthday(monthInt.value, dayInt.value, rawYear);
+  if (!check.valid) {
+    const errKey =
+      check.reason === 'future'
+        ? 'bday_err_future'
+        : check.reason === 'too_old'
+          ? 'bday_err_too_old'
+          : check.reason === 'leap'
+            ? 'bday_err_leap'
+            : 'bday_invalid_date';
+    return toast(i18n.t(errKey), 'error');
+  }
+
+  const btn = document.getElementById('saveAdminBdayBtn');
+  btn.disabled = true;
+  const ok = await CloudStorage.saveBirthday(editingAdminBdayMemberId, check.value);
+  btn.disabled = false;
+
+  if (!ok) return toast(i18n.t('save_error'), 'error');
+  state.birthdays = state.birthdays || {};
+  state.birthdays[editingAdminBdayMemberId] = check.value;
+  closeAdminBdaySheet();
+  renderFamilies();
+  toast(i18n.t('bday_date_saved'), 'success');
+}
+
+async function handleClearAdminBirthday() {
+  if (!navigator.onLine || !editingAdminBdayMemberId) return;
+  const ok = await CloudStorage.saveBirthday(editingAdminBdayMemberId, null);
+  if (!ok) return toast(i18n.t('save_error'), 'error');
+  if (state.birthdays) delete state.birthdays[editingAdminBdayMemberId];
+  closeAdminBdaySheet();
+  renderFamilies();
+  toast(i18n.t('saved'), 'success');
+}
+
+// ==================== DUPLICATE ACCOUNTS DETECTOR & MERGER ====================
+function getDismissedDups() {
+  try {
+    return JSON.parse(localStorage.getItem(DISMISSED_DUPS_KEY) || '[]') || [];
+  } catch {
+    return [];
+  }
+}
+
+function dismissDuplicatePair(pairKey) {
+  const curr = getDismissedDups();
+  if (!curr.includes(pairKey)) {
+    curr.push(pairKey);
+    localStorage.setItem(DISMISSED_DUPS_KEY, JSON.stringify(curr));
+  }
+  renderDuplicatesDetector();
+}
+
+function renderDuplicatesDetector() {
+  const card = document.getElementById('duplicatesDetectorCard');
+  const container = document.getElementById('duplicatesDetectorList');
+  if (!card || !container || typeof BirthdayHelpers === 'undefined') return;
+
+  const pairs = BirthdayHelpers.detectDuplicateClusters(getAllMembers(), getDismissedDups());
+  if (!pairs.length) {
+    card.classList.add('hidden');
+    return;
+  }
+
+  card.classList.remove('hidden');
+  container.innerHTML = pairs
+    .map((p) => {
+      const aLabel = `${p.a.avatar || '🎅'} ${p.a.name} (${p.a.familyName})`;
+      const bLabel = `${p.b.avatar || '🎅'} ${p.b.name} (${p.b.familyName})`;
+      const reasonChip = p.highConfidence
+        ? `<span class="chip chip-red">Nombre + Correo/Familia similar</span>`
+        : p.sameEmail
+          ? `<span class="chip chip-gold">${esc(p.a.email)}</span>`
+          : `<span class="chip">Nombres parecidos</span>`;
+
+      return `
+        <div class="dup-pair-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem;">
+            <strong>${esc(aLabel)} ↔ ${esc(bLabel)}</strong>
+            ${reasonChip}
+          </div>
+          <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" data-merge-keep="${esc(p.a.id)}" data-merge-dup="${esc(p.b.id)}" data-requires-online="true">
+              <i class="fas fa-code-merge"></i>
+              <span>${esc(i18n.t('admin_merge_keep_a', { a: p.a.name, b: p.b.name }))}</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" data-merge-keep="${esc(p.b.id)}" data-merge-dup="${esc(p.a.id)}" data-requires-online="true">
+              <i class="fas fa-code-merge"></i>
+              <span>${esc(i18n.t('admin_merge_keep_b', { a: p.a.name, b: p.b.name }))}</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" data-dismiss-pair="${esc(p.pairKey)}">
+              <i class="fas fa-check"></i>
+              <span>${esc(i18n.t('admin_dup_dismiss'))}</span>
+            </button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  container.querySelectorAll('[data-merge-keep]').forEach((b) =>
+    b.addEventListener('click', () => adminMergePair(b.dataset.mergeKeep, b.dataset.mergeDup))
+  );
+  container.querySelectorAll('[data-dismiss-pair]').forEach((b) =>
+    b.addEventListener('click', () => dismissDuplicatePair(b.dataset.dismissPair))
+  );
+}
+
+async function adminMergePair(keepId, dupId) {
+  if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
+  const members = getAllMembers();
+  const keep = members.find((m) => m.id === keepId);
+  const dup = members.find((m) => m.id === dupId);
+  if (!keep || !dup) return;
+
+  if (!(await swalConfirm(i18n.t('otp_merge_confirm', { dup: dup.name, keep: keep.name })))) return;
+
+  const res = await CloudStorage.mergeMembers(keepId, dupId, { allowRemapDraw: true });
+  if (!res.ok) {
+    toast(i18n.t('save_error'), 'error');
+    return;
+  }
+
+  const fresh = await CloudStorage.load();
+  if (fresh) {
+    state.families = fresh.families || [];
+    state.wishlists = fresh.wishlists || {};
+    state.birthdays = fresh.birthdays || {};
+    state.birthdayWishlists = fresh.birthdayWishlists || {};
+    state.sorteoResult = fresh.sorteoResult || null;
+  }
+  renderFamilies();
+  renderDuplicatesDetector();
+  renderAllWishlists();
+  renderMemberUrls();
+  checkSorteoReady();
+  toast(i18n.t('otp_merge_done'), 'success');
+}
+
 // ==================== EXTRA GIFT REQUESTS ====================
 async function loadExtraRequests() {
   const requests = await CloudStorage.loadExtraRequests();
@@ -592,10 +891,10 @@ async function loadExtraRequests() {
       return `
         <div class="request-row">
           <div>
-            <strong>${esc(m.avatar || '🎅')} ${esc(m.name)}</strong>
+            <strong>${esc(DataValidator.sanitizeAvatar(m.avatar))} ${esc(m.name)}</strong>
             <span style="color:var(--text-secondary);font-size:0.85rem;">(${esc(m.familyName)}) ${esc(i18n.t('extra_request_item'))}</span>
           </div>
-          <button type="button" class="btn btn-primary btn-sm" onclick="approveExtraRequest('${esc(id)}')" data-requires-online="true">
+          <button type="button" class="btn btn-primary btn-sm" data-approve-extra="${esc(DataValidator.sanitizeId(id))}" data-requires-online="true">
             <i class="fas fa-check"></i>
             <span>${esc(i18n.t('approve_btn'))}</span>
           </button>
@@ -603,6 +902,10 @@ async function loadExtraRequests() {
       `;
     })
     .join('');
+
+  container.querySelectorAll('[data-approve-extra]').forEach((b) =>
+    b.addEventListener('click', () => approveExtraRequest(b.dataset.approveExtra))
+  );
 }
 
 async function approveExtraRequest(mid) {
@@ -667,8 +970,10 @@ function renderWishlistItems(mid) {
 
   c.innerHTML = items
     .map((item, idx) => {
-      const thumbHtml = item.imageUrl
-        ? `<img src="${esc(item.imageUrl)}" alt="" onerror="this.parentElement.innerHTML='<i class=\\'fas fa-gift\\'></i>'">`
+      const safeImg = DataValidator.sanitizeUrlForRender(item.imageUrl);
+      const safeLink = DataValidator.sanitizeUrlForRender(item.link);
+      const thumbHtml = safeImg
+        ? `<img src="${esc(safeImg)}" alt="" onerror="this.parentElement.innerHTML='<i class=\\'fas fa-gift\\'></i>'">`
         : `<i class="fas fa-gift"></i>`;
       return `
         <article class="gift-card">
@@ -678,8 +983,8 @@ function renderWishlistItems(mid) {
             ${item.description ? `<p class="gift-desc">${esc(item.description)}</p>` : ''}
             ${item.notes ? `<p class="gift-notes">“${esc(item.notes)}”</p>` : ''}
             ${
-              item.link
-                ? `<a href="${esc(item.link)}" target="_blank" rel="noopener" class="gift-link-pill">
+              safeLink
+                ? `<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer" class="gift-link-pill">
                      <i class="fas fa-arrow-up-right-from-square"></i>
                      <span>${esc(i18n.t('view_link'))}</span>
                    </a>`
@@ -687,10 +992,10 @@ function renderWishlistItems(mid) {
             }
           </div>
           <div class="gift-actions">
-            <button type="button" class="icon-btn" onclick="openAdminGiftSheet(${idx})" data-requires-online="true" title="${esc(i18n.t('edit'))}">
+            <button type="button" class="icon-btn" data-admin-edit-gift="${idx}" data-requires-online="true" title="${esc(i18n.t('edit'))}">
               <i class="fas fa-pen"></i>
             </button>
-            <button type="button" class="icon-btn btn-danger" onclick="removeWishItem('${esc(mid)}', ${idx})" data-requires-online="true" title="${esc(i18n.t('delete'))}">
+            <button type="button" class="icon-btn btn-danger" data-admin-del-gift="${idx}" data-admin-del-mid="${esc(mid)}" data-requires-online="true" title="${esc(i18n.t('delete'))}">
               <i class="fas fa-trash"></i>
             </button>
           </div>
@@ -698,6 +1003,15 @@ function renderWishlistItems(mid) {
       `;
     })
     .join('');
+
+  c.querySelectorAll('[data-admin-edit-gift]').forEach((b) =>
+    b.addEventListener('click', () => openAdminGiftSheet(Number(b.dataset.adminEditGift)))
+  );
+  c.querySelectorAll('[data-admin-del-gift]').forEach((b) =>
+    b.addEventListener('click', () =>
+      removeWishItem(b.dataset.adminDelMid, Number(b.dataset.adminDelGift))
+    )
+  );
 }
 
 function openAdminGiftSheet(idx = -1) {
@@ -729,19 +1043,21 @@ function closeAdminGiftSheet() {
 async function handleSaveAdminGift(e) {
   e.preventDefault();
   if (!navigator.onLine) return toast(i18n.t('offline_action_blocked'), 'error');
-  const mid = document.getElementById('wishlistPerson').value;
+  const mid = DataValidator.sanitizeId(document.getElementById('wishlistPerson').value);
   if (!mid) return;
 
-  const title = document.getElementById('adminGiftTitle').value.trim();
-  if (!title) return toast(i18n.t('gift_title_required'), 'error');
-
-  const gift = {
-    title,
-    description: document.getElementById('adminGiftDesc').value.trim(),
-    link: document.getElementById('adminGiftLink').value.trim(),
-    imageUrl: document.getElementById('adminGiftImage').value.trim(),
-    notes: document.getElementById('adminGiftNotes').value.trim()
-  };
+  const giftCheck = DataValidator.validateGiftItem(
+    {
+      title: document.getElementById('adminGiftTitle').value,
+      description: document.getElementById('adminGiftDesc').value,
+      link: document.getElementById('adminGiftLink').value,
+      imageUrl: document.getElementById('adminGiftImage').value,
+      notes: document.getElementById('adminGiftNotes').value
+    },
+    { isBirthday: false }
+  );
+  if (!giftCheck.valid) return toast(i18n.t(giftCheck.errorKey), 'error');
+  const gift = giftCheck.value;
 
   const list = [...(state.wishlists[mid] || [])];
   if (editingAdminGiftIdx >= 0 && editingAdminGiftIdx < list.length) {
@@ -795,22 +1111,23 @@ function renderAllWishlists() {
       const hasItems = items.length > 0;
       const listHtml = hasItems
         ? items
-            .map(
-              (w) => `
+            .map((w) => {
+              const safeLink = DataValidator.sanitizeUrlForRender(w.link);
+              return `
               <div style="padding:0.4rem 0;border-bottom:1px solid var(--border-subtle);font-size:0.86rem;display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
                 <strong>${esc(w.title)}</strong>
                 ${w.description ? `<span style="color:var(--text-secondary);">· ${esc(w.description)}</span>` : ''}
                 ${w.notes ? `<em style="color:var(--text-muted);font-size:0.8rem;">(${esc(w.notes)})</em>` : ''}
                 ${
-                  w.link
-                    ? `<a href="${esc(w.link)}" target="_blank" rel="noopener" style="margin-left:auto;font-size:0.8rem;">
+                  safeLink
+                    ? `<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer" style="margin-left:auto;font-size:0.8rem;">
                          <i class="fas fa-arrow-up-right-from-square"></i>
                        </a>`
                     : ''
                 }
               </div>
-            `
-            )
+            `;
+            })
             .join('')
         : `<p style="color:var(--text-muted);font-size:0.83rem;">${esc(i18n.t('wishlists_no_gifts_yet'))}</p>`;
 
@@ -837,7 +1154,7 @@ function renderMemberUrls() {
     <div class="url-row" style="border-color:var(--border-strong);background:var(--accent-gold-soft);margin-bottom:0.9rem;">
       <span class="name" style="color:var(--accent-gold);"><i class="fas fa-users"></i> ${esc(i18n.t('wishlists_base_link_label'))}</span>
       <input type="text" value="${esc(sharedUrl)}" readonly onclick="this.select()">
-      <button type="button" class="btn btn-sm btn-gold" onclick="copyUrl(this, '${esc(sharedUrl)}')">
+      <button type="button" class="btn btn-sm btn-gold" data-copy-url="${esc(sharedUrl)}">
         <i class="fas fa-copy"></i> <span>${esc(i18n.t('copy'))}</span>
       </button>
     </div>
@@ -845,25 +1162,28 @@ function renderMemberUrls() {
 
   if (!members.length) {
     c.innerHTML = sharedRow;
-    return;
+  } else {
+    c.innerHTML =
+      sharedRow +
+      members
+        .map((m) => {
+          const url = `${base}/my-list.html?id=${encodeURIComponent(DataValidator.sanitizeId(m.id))}`;
+          return `
+            <div class="url-row">
+              <span class="name">${esc(DataValidator.sanitizeAvatar(m.avatar))} ${esc(m.name)}</span>
+              <input type="text" value="${esc(url)}" readonly onclick="this.select()">
+              <button type="button" class="btn btn-sm btn-secondary" data-copy-url="${esc(url)}">
+                <i class="fas fa-copy"></i> <span>${esc(i18n.t('copy'))}</span>
+              </button>
+            </div>
+          `;
+        })
+        .join('');
   }
 
-  c.innerHTML =
-    sharedRow +
-    members
-      .map((m) => {
-        const url = `${base}/my-list.html?id=${encodeURIComponent(m.id)}`;
-        return `
-          <div class="url-row">
-            <span class="name">${esc(m.avatar || '🎅')} ${esc(m.name)}</span>
-            <input type="text" value="${esc(url)}" readonly onclick="this.select()">
-            <button type="button" class="btn btn-sm btn-secondary" onclick="copyUrl(this, '${esc(url)}')">
-              <i class="fas fa-copy"></i> <span>${esc(i18n.t('copy'))}</span>
-            </button>
-          </div>
-        `;
-      })
-      .join('');
+  c.querySelectorAll('[data-copy-url]').forEach((btn) =>
+    btn.addEventListener('click', () => copyUrl(btn, btn.dataset.copyUrl))
+  );
 }
 
 function copyUrl(btn, url) {
@@ -1279,14 +1599,19 @@ function exportExcel(type) {
   const map = Object.fromEntries(members.map((m) => [m.id, m]));
 
   if (type === 'participants' || type === 'all') {
+    const monthsShort = i18n.t('months_short').split(',');
     XLSX.utils.book_append_sheet(
       wb,
       XLSX.utils.json_to_sheet(
-        members.map((m) => ({
-          Family: m.familyName,
-          Name: m.name,
-          Email: m.email || ''
-        }))
+        members.map((m) => {
+          const b = state.birthdays?.[m.id];
+          return {
+            Family: m.familyName,
+            Name: m.name,
+            Email: m.email || '',
+            Birthday: b ? BirthdayHelpers.formatShortDate(b, monthsShort) : ''
+          };
+        })
       ),
       'Participants'
     );
@@ -1325,6 +1650,39 @@ function exportExcel(type) {
     });
     if (!rows.length) rows.push({ Giver: 'No draw' });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Draw');
+  }
+
+  if (type === 'birthdays' || type === 'all') {
+    const monthsShort = i18n.t('months_short').split(',');
+    const rows = [];
+    members.forEach((m) => {
+      const b = state.birthdays?.[m.id];
+      const bStr = b ? `${BirthdayHelpers.formatShortDate(b, monthsShort)}${b.year ? ' ' + b.year : ''}` : '';
+      const wishes = state.birthdayWishlists?.[m.id] || [];
+      if (!wishes.length && bStr) {
+        rows.push({
+          Name: m.name,
+          Family: m.familyName,
+          Birthday: bStr,
+          Wish: '',
+          Description: '',
+          Link: ''
+        });
+      } else {
+        wishes.forEach((w) =>
+          rows.push({
+            Name: m.name,
+            Family: m.familyName,
+            Birthday: bStr,
+            Wish: w.title,
+            Description: w.description || '',
+            Link: w.link || ''
+          })
+        );
+      }
+    });
+    if (!rows.length) rows.push({ Name: 'No birthdays registered' });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Birthdays');
   }
 
   const fn = `${(state.config.eventName || 'exchange').replace(/[^a-zA-Z0-9]/g, '_')}_${type}.xlsx`;

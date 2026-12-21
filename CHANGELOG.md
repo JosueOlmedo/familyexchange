@@ -1,5 +1,22 @@
 # 📋 CHANGELOG
 
+## [3.1.0] - Family Birthdays Calendar, Cooperachas & Email OTP Profile Manager ✅
+
+### Added
+- **Cumpleaños Familiares (`js/birthdays.js`, 4th bottom tab)**:
+  - Interactive monthly calendar + **Próximos Cumpleaños** countdown grid (*¡Es hoy!*, *Mañana*, *Faltan X días*)
+  - Strict `1:1` birthday registration per member (Day + Month + optional Birth Year) editable by participant or Admin
+  - Independent Birthday Wishlist per member with item-level stable IDs and annual cycle reset (`cycleYear`)
+  - Anti-duplicate gift reservation & **Regalo Grupal / Cooperacha** with buyer-selectable visibility (*Mostrar mi nombre* vs *Un familiar*), completely invisible to the birthday person
+  - 100% anonymous Birthday Q&A and 1-click group email reminders via EmailJS (excluding both the birthday person's ID and shared email)
+  - Birthday Excel export worksheet in Admin
+- **Anti-Duplicates & Email OTP Profile Management**:
+  - Fuzzy registration conflict detector (same email, accent-insensitive/Levenshtein similar names, and claiming pre-created Admin slots)
+  - Self-service **"Administrar perfiles con mi correo"** verified with a 6-digit EmailJS OTP code to switch profiles, reset passwords, or merge accidental duplicates
+  - Admin Duplicate Detector card with 1-click profile merge (`CloudStorage.mergeMembers`)
+
+---
+
 ## [3.0.0] - Cozy Winter UI/UX & Installable PWA ✅
 
 ### Added
